@@ -25,16 +25,14 @@ const PROFILE_528_X_792: OptimizationProfile = {
 };
 
 export const DEVICE_TARGETS: Record<DeviceTarget, DeviceTargetDefinition> = {
-  x4: { id: "x4", label: "Xteink X4", profile: PROFILE_480_X_800 },
+  x4: { id: "x4", label: "Xteink X4 / X4 Pro", profile: PROFILE_480_X_800 },
   x3: { id: "x3", label: "Xteink X3", profile: PROFILE_528_X_792 },
-  "x4-pro": { id: "x4-pro", label: "Xteink X4 Pro", profile: PROFILE_480_X_800 },
   sticky: { id: "sticky", label: "Seeed Studio Sticky", profile: PROFILE_480_X_800 }
 };
 
 export const DEVICE_TARGET_OPTIONS = [
   DEVICE_TARGETS.x4,
   DEVICE_TARGETS.x3,
-  DEVICE_TARGETS["x4-pro"],
   DEVICE_TARGETS.sticky
 ];
 

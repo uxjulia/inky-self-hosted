@@ -1667,7 +1667,7 @@ export default function App() {
                 body: JSON.stringify({ device_url: resolvedDeviceUrl })
               });
       if (transferMode === "usb" && status.device_id === "x4-pro") {
-        setDevice("x4-pro");
+        setDevice("x4");
       }
       setDeviceStatus(
         `Successfully connected to: ${status.device || "Device"} at ${transferMode === "usb" ? "USB" : status.ip || resolvedDeviceUrl}`
@@ -2305,7 +2305,7 @@ function getInitialTheme(): Theme {
 
 function getInitialDevice(): DeviceTarget {
   const stored = window.localStorage.getItem(deviceStorageKey);
-  return stored === "x3" || stored === "x4" || stored === "x4-pro" || stored === "sticky" ? stored : "x4";
+  return stored === "x3" || stored === "x4" || stored === "sticky" ? stored : "x4";
 }
 
 function getInitialTransferMode(): TransferMode {
