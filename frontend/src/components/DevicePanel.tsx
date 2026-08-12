@@ -145,6 +145,9 @@ export function DevicePanel({
             </span>
           </div>
         )}
+        <small className="device-profile-help">
+          Note: X4 Pro USB file transfer is not supported yet but will be coming soon!
+        </small>
       </label>
       {canUseWifiTransfer && transferMode === "wifi" && (
         <label className="field">
