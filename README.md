@@ -178,6 +178,14 @@ Open:
 http://localhost:5173
 ```
 
+### Local X4 Pro flash testing
+
+`npm run dev` and `npm run desktop:dev` expose the ignored local file
+`_test/firmware-x4-pro.bin` as the `local-x4-pro` X4 Pro pre-release in Flash
+Tools. This is development-only and is not available in production builds or
+deployments. To use another folder, set `INKY_DEV_FIRMWARE_DIR` before starting
+the development command; a relative path is resolved from the project root.
+
 To test public backend-backed mode locally:
 
 ```bash

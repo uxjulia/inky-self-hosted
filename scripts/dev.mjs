@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import path from "node:path";
 import readline from "node:readline";
 
 const commands = [
@@ -40,7 +41,12 @@ function stopAll(signal = "SIGTERM") {
 for (const command of commands) {
   const child = spawn("npm", command.args, {
     cwd: process.cwd(),
-    env: process.env,
+    env: {
+      ...process.env,
+      // This is intentionally only set by the combined local-development command.
+      // Deployments and direct API runs never expose files from _test.
+      INKY_DEV_FIRMWARE_DIR: path.resolve(process.env.INKY_DEV_FIRMWARE_DIR || "_test")
+    },
     stdio: ["inherit", "pipe", "pipe"],
     shell: process.platform === "win32"
   });

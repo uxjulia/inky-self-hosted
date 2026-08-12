@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import path from "node:path";
 
 const children = new Set();
 let shuttingDown = false;
@@ -67,7 +68,10 @@ spawnChild("web", "npm", ["run", "dev:web"], {
 try {
   await waitFor("http://localhost:5173");
   spawnChild("electron", "npx", ["electron", "."], {
-    env: { INKY_DESKTOP_DEV_SERVER: "http://localhost:5173" }
+    env: {
+      INKY_DESKTOP_DEV_SERVER: "http://localhost:5173",
+      INKY_DEV_FIRMWARE_DIR: path.resolve(process.env.INKY_DEV_FIRMWARE_DIR || "_test")
+    }
   });
 } catch (error) {
   console.error(error instanceof Error ? error.message : String(error));

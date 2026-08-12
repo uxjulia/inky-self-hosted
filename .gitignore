@@ -12,6 +12,7 @@ backend/.venv/
 backend/desktop-build/
 backend/desktop-dist/
 library/
+_test/
 
 !build/
 !build/icon.png

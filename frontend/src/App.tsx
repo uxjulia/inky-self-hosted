@@ -1,18 +1,4 @@
-import {
-  BookOpen,
-  CircleHelp,
-  Folder,
-  Home,
-  LogIn,
-  LogOut,
-  Moon,
-  Plus,
-  Rss,
-  Save,
-  Server,
-  Sun,
-  X
-} from "lucide-react";
+import { BookOpen, CircleHelp, Folder, Home, LogIn, LogOut, Moon, Plus, Rss, Save, Server, Sun, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { DragEvent, FormEvent, KeyboardEvent } from "react";
 import { optimizeEpubInBrowser } from "./browserEpubOptimizer";
@@ -1677,9 +1663,12 @@ export default function App() {
           : usesBrowserLibrary
             ? await probeStandaloneDevice(resolvedDeviceUrl)
             : await api<Record<string, unknown>>("/api/devices/probe", {
-              method: "POST",
-              body: JSON.stringify({ device_url: resolvedDeviceUrl })
-            });
+                method: "POST",
+                body: JSON.stringify({ device_url: resolvedDeviceUrl })
+              });
+      if (transferMode === "usb" && status.device_id === "x4-pro") {
+        setDevice("x4-pro");
+      }
       setDeviceStatus(
         `Successfully connected to: ${status.device || "Device"} at ${transferMode === "usb" ? "USB" : status.ip || resolvedDeviceUrl}`
       );
@@ -2316,7 +2305,7 @@ function getInitialTheme(): Theme {
 
 function getInitialDevice(): DeviceTarget {
   const stored = window.localStorage.getItem(deviceStorageKey);
-  return stored === "x3" || stored === "x4" || stored === "sticky" ? stored : "x4";
+  return stored === "x3" || stored === "x4" || stored === "x4-pro" || stored === "sticky" ? stored : "x4";
 }
 
 function getInitialTransferMode(): TransferMode {
