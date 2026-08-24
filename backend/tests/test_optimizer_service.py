@@ -9,10 +9,29 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.optimizer.service import _unique_path, optimize_epub, preferred_output_filename
+from app.optimizer.isolated import optimize_epub_isolated
 from app.schemas import OptimizeRequest
 
 
 class OptimizerServiceTests(unittest.TestCase):
+    def test_isolated_optimizer_returns_output_from_child_process(self):
+        with tempfile.TemporaryDirectory(prefix="inky_optimizer_service_") as tmp:
+            tmpdir = Path(tmp)
+            epub_path = tmpdir / "source.epub"
+            write_minimal_epub(epub_path, "The Book", "O'Brian")
+
+            progress_messages: list[str] = []
+            output_path, result = optimize_epub_isolated(
+                epub_path,
+                tmpdir / "out",
+                OptimizeRequest(),
+                lambda _percent, message: progress_messages.append(message),
+            )
+
+            self.assertTrue(output_path.is_file())
+            self.assertGreater(result["optimized_size"], 0)
+            self.assertEqual(progress_messages[0], "Waiting for another conversion to finish")
+            self.assertIn("Optimizing EPUB", progress_messages)
     def test_device_filename_does_not_use_local_collision_suffix(self):
         with tempfile.TemporaryDirectory(prefix="inky_optimizer_service_") as tmp:
             tmpdir = Path(tmp)

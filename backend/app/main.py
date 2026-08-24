@@ -57,7 +57,7 @@ from .library import (
     validate_downloaded_epub,
 )
 from .models import Job, LibraryItem, Source
-from .optimizer.service import optimize_epub
+from .optimizer.isolated import optimize_epub_isolated
 from .schemas import (
     ArticleImportRequest,
     BrowseItem,
@@ -400,16 +400,25 @@ async def download_crossink_dictionary(filename: str) -> StreamingResponse:
         await upstream.aclose()
         await client.aclose()
 
+    response_headers = _proxied_download_headers(dictionary.filename, upstream.headers.get("Content-Length"))
     return StreamingResponse(
         upstream.aiter_bytes(),
         media_type="application/zip",
-        headers={
-            "Content-Disposition": f'attachment; filename="{dictionary.filename}"',
-            "Content-Length": str(dictionary.size),
-            "Cache-Control": "public, max-age=300",
-        },
+        headers=response_headers,
         background=BackgroundTask(close_download),
     )
+
+
+def _proxied_download_headers(filename: str, upstream_content_length: str | None) -> dict[str, str]:
+    """Use the source response size, not potentially stale catalog metadata."""
+
+    headers = {
+        "Content-Disposition": f'attachment; filename="{filename}"',
+        "Cache-Control": "public, max-age=300",
+    }
+    if upstream_content_length and upstream_content_length.isdecimal():
+        headers["Content-Length"] = upstream_content_length
+    return headers
 
 
 @app.get("/api/auth/status")
@@ -751,7 +760,7 @@ async def optimize_uploaded_epub(
             while chunk := await file.read(1024 * 1024):
                 temp.write(chunk)
         async with PUBLIC_TEMP_OPTIMIZE_SEMAPHORE:
-            output_path, result = await run_in_threadpool(optimize_epub, input_path, temp_dir, request)
+            output_path, result = await run_in_threadpool(optimize_epub_isolated, input_path, temp_dir, request)
     except Exception:
         shutil.rmtree(temp_dir, ignore_errors=True)
         raise
@@ -780,7 +789,7 @@ async def optimize_source_epub(
     try:
         input_path = await source_item_to_temp_epub(source, payload.item, temp_dir)
         async with PUBLIC_TEMP_OPTIMIZE_SEMAPHORE:
-            output_path, result = await run_in_threadpool(optimize_epub, input_path, temp_dir, payload.settings)
+            output_path, result = await run_in_threadpool(optimize_epub_isolated, input_path, temp_dir, payload.settings)
     except Exception:
         shutil.rmtree(temp_dir, ignore_errors=True)
         raise

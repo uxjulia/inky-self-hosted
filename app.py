@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import sys
+from argparse import ArgumentParser
 from pathlib import Path
 
 APP_ROOT = Path(__file__).resolve().parent
@@ -24,12 +25,21 @@ def configure_environment() -> None:
 def main() -> None:
     configure_environment()
 
+    parser = ArgumentParser()
+    parser.add_argument("--build", action="store_true", help="build deployment assets and exit")
+    arguments = parser.parse_args()
+
     from scripts.instapods import build_frontend, ensure_rar_extractor
 
     extractor_dir = ensure_rar_extractor()
     if extractor_dir is not None:
         os.environ["PATH"] = f"{extractor_dir}:{os.environ.get('PATH', '')}"
-    build_frontend(APP_ROOT)
+    static_index = Path(os.environ["INKY_STATIC_DIR"]) / "index.html"
+    if arguments.build or not static_index.exists():
+        build_frontend(APP_ROOT)
+
+    if arguments.build:
+        return
 
     import uvicorn
     from app.main import app

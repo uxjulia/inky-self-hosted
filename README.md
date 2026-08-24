@@ -128,12 +128,30 @@ bundle.
 Attach a Railway volume mounted at `/data` if you want the library database and
 uploaded files to survive redeploys.
 
+EPUB optimization and dictionary preparation share a one-at-a-time child-work
+queue. This keeps Pillow, Cairo, and XML parser allocations out of the
+web-server process and releases their memory as soon as a conversion finishes.
+Set `INKY_OPTIMIZER_TIMEOUT_SECONDS` (60–3600; default 900) to limit an individual
+conversion on a smaller service.
+
 ## Deploy On InstaPods
 
-Create a **Python 3.12** pod and connect this repository. No custom install or
-start command is needed: the Python preset installs the root `requirements.txt`
-and starts `app.py`. That entry point downloads a pinned Node.js runtime into
-the pod cache, builds the Vite frontend, then starts FastAPI on port `8000`.
+Create a **Python 3.12** pod and connect this repository. Configure these
+commands in the Git deployment form:
+
+```bash
+# Install
+pip install -r requirements.txt
+
+# Build
+python app.py --build
+
+# Start
+python app.py
+```
+
+The entry point downloads a pinned Node.js runtime into the pod cache, builds
+the Vite frontend, then starts FastAPI on port `8000`.
 
 Set these variables in the pod before deploying:
 

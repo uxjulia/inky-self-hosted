@@ -5,9 +5,16 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.crossink_dictionaries import CrossInkDictionariesError, parse_dictionaries
+from app.main import _proxied_download_headers
 
 
 class CrossInkDictionaryTests(unittest.TestCase):
+    def test_proxy_uses_the_upstream_content_length(self):
+        headers = _proxied_download_headers("WordWeb.zip", "19441059")
+
+        self.assertEqual(headers["Content-Length"], "19441059")
+        self.assertNotEqual(headers["Content-Length"], str(19_453_827))
+
     def test_parses_manifest_metadata(self):
         dictionaries = parse_dictionaries(
             {
