@@ -128,6 +128,28 @@ bundle.
 Attach a Railway volume mounted at `/data` if you want the library database and
 uploaded files to survive redeploys.
 
+## Deploy On InstaPods
+
+Create a **Python 3.12** pod and connect this repository. No custom install or
+start command is needed: the Python preset installs the root `requirements.txt`
+and starts `app.py`. That entry point downloads a pinned Node.js runtime into
+the pod cache, builds the Vite frontend, then starts FastAPI on port `8000`.
+
+Set these variables in the pod before deploying:
+
+```bash
+INKY_DATA_DIR=/home/instapod/inky-data
+INKY_DATABASE_URL=sqlite:////home/instapod/inky-data/inky.db
+INKY_PUBLIC_READ_ONLY=1
+VITE_INKY_APP_MODE=public
+VITE_INKY_DICTIONARY_TOOLS=1
+```
+
+The first startup downloads Node.js and runs `npm ci`, so it takes longer than
+later restarts. It also downloads RARLAB's `unrar` utility into the pod cache
+when neither `unar` nor `unrar` is already installed, so RAR dictionary
+preparation works without needing root access to the Python image.
+
 ## Downloads and Dictionary Tools
 
 The **Downloads** tab groups the public packages needed by CrossInk devices:

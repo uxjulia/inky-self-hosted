@@ -1,0 +1,3 @@
+# InstaPods' Python preset discovers dependencies from the repository root.
+# Keep the authoritative list with the backend code.
+-r backend/requirements.txt
