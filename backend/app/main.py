@@ -66,7 +66,6 @@ from .schemas import (
     ClientLogRequest,
     DeviceProbeRequest,
     DeviceSendRequest,
-    GitHubIssueCreateRequest,
     ImportUrlRequest,
     JobRead,
     LibraryItemRead,
@@ -90,7 +89,6 @@ logger = logging.getLogger("uvicorn.error")
 PUBLIC_TEMP_OPTIMIZE_PATH = "/api/optimizer/epub"
 PUBLIC_SOURCE_OPTIMIZE_SUFFIX = "/optimize-epub"
 PUBLIC_DICTIONARY_PREP_PATH = "/api/dictionaries/prepare"
-PUBLIC_GITHUB_ISSUES_PATH = "/api/github/issues"
 PUBLIC_TEMP_OPTIMIZE_SEMAPHORE = asyncio.Semaphore(1)
 
 app = FastAPI(title="Inky API", version="0.1.0", dependencies=[Depends(require_basic_auth)])
@@ -110,7 +108,6 @@ async def block_public_writes(request: Request, call_next):
         and (
             request.url.path == PUBLIC_TEMP_OPTIMIZE_PATH
             or request.url.path == PUBLIC_DICTIONARY_PREP_PATH
-            or request.url.path == PUBLIC_GITHUB_ISSUES_PATH
             or (request.url.path.startswith("/api/sources/") and request.url.path.endswith(PUBLIC_SOURCE_OPTIMIZE_SUFFIX))
         )
     )
@@ -440,52 +437,6 @@ def client_log(payload: ClientLogRequest) -> dict:
     safe_scope = "".join(char if char.isalnum() or char in ".:-_" else "_" for char in payload.scope)[:40] or "client"
     print(f"[client:{safe_scope}] {payload.level.upper()}: {payload.message}", flush=True)
     return {"ok": True}
-
-
-@app.post(PUBLIC_GITHUB_ISSUES_PATH)
-async def create_github_issue(payload: GitHubIssueCreateRequest) -> dict:
-    settings = get_settings()
-    if not settings.github_issues_pat:
-        raise HTTPException(status_code=503, detail="Bug reporting is not configured on this Inky instance.")
-
-    body = "\n".join(
-        [
-            "## Device", payload.device_type, "",
-            "## Affected Version", payload.version, "",
-            "## EPUB Optimization", payload.epub_state, "",
-            "## Cache State", payload.cache_state, "",
-            "## Describe the Bug", payload.bug_description, "",
-            "## Steps to Reproduce", payload.steps_to_reproduce, "",
-            "## Expected Behavior", payload.expected_behavior, "",
-            "## File Provided", payload.file_provided, "",
-            "## Relevant Log Output/Screenshots",
-            f"```shell\n{payload.logs}\n```" if payload.logs else "Not provided.",
-        ]
-    )
-    try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            response = await client.post(
-                f"https://api.github.com/repos/{settings.github_issues_repository}/issues",
-                headers={
-                    "Accept": "application/vnd.github+json",
-                    "Authorization": f"Bearer {settings.github_issues_pat}",
-                    "User-Agent": "Inky",
-                    "X-GitHub-Api-Version": "2022-11-28",
-                },
-                json={"title": payload.title, "body": body, "labels": ["bug"]},
-            )
-            response.raise_for_status()
-    except httpx.HTTPStatusError as exc:
-        logger.warning("GitHub issue creation failed with status %s", exc.response.status_code)
-        raise HTTPException(status_code=502, detail="GitHub could not create the issue. Please try again later.") from exc
-    except httpx.HTTPError as exc:
-        logger.warning("GitHub issue creation request failed: %s", exc)
-        raise HTTPException(status_code=502, detail="Unable to reach GitHub. Please try again later.") from exc
-
-    issue = response.json()
-    if not isinstance(issue, dict) or not isinstance(issue.get("html_url"), str):
-        raise HTTPException(status_code=502, detail="GitHub returned an invalid issue response.")
-    return {"number": issue.get("number"), "html_url": issue["html_url"]}
 
 
 def raise_download_error(exc: httpx.HTTPError) -> None:
