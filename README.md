@@ -119,6 +119,9 @@ INKY_DATABASE_URL=sqlite:////data/inky.db
 INKY_PUBLIC_READ_ONLY=1
 VITE_INKY_APP_MODE=public
 VITE_INKY_DICTIONARY_TOOLS=1
+# Mayberry's public card ID goes in both fields.
+INKY_MAYBERRY_USERNAME=234444593
+INKY_MAYBERRY_PASSWORD=234444593
 ```
 
 `VITE_` variables are baked into the React frontend during the Docker build. If
