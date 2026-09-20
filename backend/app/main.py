@@ -766,6 +766,9 @@ async def optimize_uploaded_epub(
             raise HTTPException(status_code=400, detail=f"invalid EPUB: {exc}") from exc
         async with PUBLIC_TEMP_OPTIMIZE_SEMAPHORE:
             output_path, result = await run_in_threadpool(optimize_epub_isolated, input_path, temp_dir, request)
+    except RuntimeError as exc:
+        shutil.rmtree(temp_dir, ignore_errors=True)
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except Exception:
         shutil.rmtree(temp_dir, ignore_errors=True)
         raise
@@ -795,6 +798,9 @@ async def optimize_source_epub(
         input_path = await source_item_to_temp_epub(source, payload.item, temp_dir)
         async with PUBLIC_TEMP_OPTIMIZE_SEMAPHORE:
             output_path, result = await run_in_threadpool(optimize_epub_isolated, input_path, temp_dir, payload.settings)
+    except RuntimeError as exc:
+        shutil.rmtree(temp_dir, ignore_errors=True)
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except Exception:
         shutil.rmtree(temp_dir, ignore_errors=True)
         raise

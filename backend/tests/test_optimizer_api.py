@@ -2,6 +2,7 @@ import os
 import sys
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
@@ -50,6 +51,47 @@ class OptimizerApiTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 400, response.text)
         self.assertEqual(response.json()["detail"], "invalid EPUB: the file is not a complete EPUB archive")
+
+    def test_uploaded_epub_surfaces_optimizer_failure(self):
+        from app.main import app
+
+        async def fail_optimization(*_args, **_kwargs):
+            raise RuntimeError("This EPUB is DRM-protected. Please remove DRM first.")
+
+        with (
+            patch("app.main.init_db"),
+            patch("app.main.run_in_threadpool", fail_optimization),
+            TestClient(app) as client,
+        ):
+            response = client.post(
+                "/api/optimizer/epub",
+                files={"file": ("book.epub", complete_epub_bytes(), "application/epub+zip")},
+            )
+
+        self.assertEqual(response.status_code, 422, response.text)
+        self.assertEqual(response.json()["detail"], "This EPUB is DRM-protected. Please remove DRM first.")
+
+
+def complete_epub_bytes() -> bytes:
+    with tempfile.SpooledTemporaryFile() as archive_file:
+        with zipfile.ZipFile(archive_file, "w") as archive:
+            archive.writestr("mimetype", "application/epub+zip")
+            archive.writestr(
+                "META-INF/container.xml",
+                """<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <rootfiles><rootfile full-path="OEBPS/content.opf"/></rootfiles>
+</container>""",
+            )
+            archive.writestr(
+                "OEBPS/content.opf",
+                """<package xmlns="http://www.idpf.org/2007/opf">
+  <manifest><item id="chapter" href="chapter.xhtml" media-type="application/xhtml+xml"/></manifest>
+  <spine><itemref idref="chapter"/></spine>
+</package>""",
+            )
+            archive.writestr("OEBPS/chapter.xhtml", "<html xmlns=\"http://www.w3.org/1999/xhtml\"><body>Complete</body></html>")
+        archive_file.seek(0)
+        return archive_file.read()
 
 
 class SourceDownloadAuthTests(unittest.IsolatedAsyncioTestCase):
