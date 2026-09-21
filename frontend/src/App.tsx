@@ -1506,7 +1506,7 @@ export default function App() {
 
   async function sendLibraryItemViaUsb(item: LibraryItem) {
     if (!serialTransferSupported()) {
-      throw new Error("USB serial is not available in this browser. Use Chrome, Edge, or the Inky desktop app.");
+      throw new Error("USB serial is not available in this browser. Use Chrome, Firefox or Edge.");
     }
 
     if (canOptimizeLibraryItem(item)) {
@@ -1663,9 +1663,9 @@ export default function App() {
           : usesBrowserLibrary
             ? await probeStandaloneDevice(resolvedDeviceUrl)
             : await api<Record<string, unknown>>("/api/devices/probe", {
-                method: "POST",
-                body: JSON.stringify({ device_url: resolvedDeviceUrl })
-              });
+              method: "POST",
+              body: JSON.stringify({ device_url: resolvedDeviceUrl })
+            });
       if (transferMode === "usb" && status.device_id === "x4-pro") {
         setDevice("x4");
       }
