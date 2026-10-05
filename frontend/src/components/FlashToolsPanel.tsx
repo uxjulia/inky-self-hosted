@@ -382,7 +382,7 @@ export function FlashToolsPanel() {
         {lockedDevice && (
           <div className="flash-device-warning" role="alert">
             <strong>STOP!</strong> Make sure you select the correct device otherwise you risk <u>permanently</u> damaging your
-            device. Do <strong>NOT</strong> attempt to flash anything other than the `.bin` for your device's model.
+            device. Do <strong>NOT</strong> attempt to flash anything other than the <code>.bin</code> for your device's model.
             <p><a className="what-device" role="button" onClick={() => setWhatDevice(!whatDevice)}>What device do I have?</a></p>
           </div>
         )}
