@@ -1841,7 +1841,6 @@ export default function App() {
           <div>
             <div className="brand-title">
               <h1>Inky</h1>
-              <span className="beta-badge">Beta</span>
             </div>
             <span>
               A Cross<span className="serif">I</span>nk Companion App
