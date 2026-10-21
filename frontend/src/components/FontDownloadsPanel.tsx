@@ -143,7 +143,7 @@ export function FontDownloadsPanel({ apiFetch }: FontDownloadsPanelProps) {
           description="Standard SD-card font packages for reading books."
           endpoint="/api/fonts/crossink"
           responseKey="fonts"
-          sourceUrl="https://github.com/uxjulia/crossink-fonts/tree/main/cpfonts"
+          sourceUrl="https://github.com/uxjulia/crossink-assets/tree/main/cpfonts"
           apiFetch={apiFetch}
         />
         <DownloadSection
@@ -151,7 +151,7 @@ export function FontDownloadsPanel({ apiFetch }: FontDownloadsPanelProps) {
           description="Font packages with IPA and other characters used in dictionary definitions."
           endpoint="/api/fonts/dictionary"
           responseKey="fonts"
-          sourceUrl="https://github.com/uxjulia/crossink-fonts/tree/main/dictionary-fonts"
+          sourceUrl="https://github.com/uxjulia/crossink-assets/tree/main/dictionary-fonts"
           apiFetch={apiFetch}
         />
 

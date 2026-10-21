@@ -30,12 +30,12 @@ class CrossInkFontCatalog:
 
 FONT_CATALOGS = {
     "reader": CrossInkFontCatalog(
-        contents_api_url="https://api.github.com/repos/uxjulia/crossink-fonts/contents/cpfonts",
-        download_url_prefix="https://raw.githubusercontent.com/uxjulia/crossink-fonts/main/cpfonts/",
+        contents_api_url="https://api.github.com/repos/uxjulia/crossink-assets/contents/cpfonts",
+        download_url_prefix="https://raw.githubusercontent.com/uxjulia/crossink-assets/main/cpfonts/",
     ),
     "dictionary": CrossInkFontCatalog(
-        contents_api_url="https://api.github.com/repos/uxjulia/crossink-fonts/contents/dictionary-fonts",
-        download_url_prefix="https://raw.githubusercontent.com/uxjulia/crossink-fonts/main/dictionary-fonts/",
+        contents_api_url="https://api.github.com/repos/uxjulia/crossink-assets/contents/dictionary-fonts",
+        download_url_prefix="https://raw.githubusercontent.com/uxjulia/crossink-assets/main/dictionary-fonts/",
     ),
 }
 
