@@ -15,7 +15,7 @@ class CrossInkFontTests(unittest.TestCase):
                     "type": "file",
                     "name": "Lexend Deca.zip",
                     "size": 1_782_064,
-                    "download_url": "https://raw.githubusercontent.com/uxjulia/crossink-assets/main/cpfonts/Lexend%20Deca.zip",
+                    "download_url": "https://raw.githubusercontent.com/uxjulia/crossink-assets/main/fonts/cpfonts/Lexend%20Deca.zip",
                 },
                 {"type": "dir", "name": "Lexend Deca"},
             ]
@@ -44,7 +44,7 @@ class CrossInkFontTests(unittest.TestCase):
                     "type": "file",
                     "name": "Inter.zip",
                     "size": 2_645_440,
-                    "download_url": "https://raw.githubusercontent.com/uxjulia/crossink-assets/main/dictionary-fonts/Inter.zip",
+                    "download_url": "https://raw.githubusercontent.com/uxjulia/crossink-assets/main/fonts/dictionary-fonts/Inter.zip",
                 }
             ],
             FONT_CATALOGS["dictionary"],

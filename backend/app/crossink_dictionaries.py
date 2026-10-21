@@ -8,8 +8,20 @@ from urllib.parse import quote
 import httpx
 
 
-DICTIONARY_DOWNLOAD_URL_PREFIX = "https://raw.githubusercontent.com/uxjulia/crossink-dictionaries/main/English/"
-DICTIONARY_MANIFEST_URL = "https://raw.githubusercontent.com/uxjulia/crossink-dictionaries/refs/heads/main/English/manifest.json"
+DICTIONARY_DOWNLOAD_URL_PREFIX = "https://raw.githubusercontent.com/uxjulia/crossink-assets/main/dictionaries/English/"
+DICTIONARY_MANIFEST_URL = "https://raw.githubusercontent.com/uxjulia/crossink-assets/refs/heads/main/dictionaries/English/manifest.json"
+DICTIONARY_SOURCES = (
+    (DICTIONARY_MANIFEST_URL, DICTIONARY_DOWNLOAD_URL_PREFIX),
+    (
+        "https://raw.githubusercontent.com/uxjulia/crossink-fonts/main/dictionaries/English/manifest.json",
+        "https://raw.githubusercontent.com/uxjulia/crossink-fonts/main/dictionaries/English/",
+    ),
+    (
+        "https://raw.githubusercontent.com/uxjulia/crossink-dictionaries/main/English/manifest.json",
+        "https://raw.githubusercontent.com/uxjulia/crossink-dictionaries/main/English/",
+    ),
+)
+DICTIONARY_DOWNLOAD_URL_PREFIXES = tuple(prefix for _, prefix in DICTIONARY_SOURCES)
 DICTIONARY_CACHE_SECONDS = 300
 
 
@@ -29,7 +41,9 @@ _dictionary_cache: tuple[float, tuple[CrossInkDictionary, ...]] | None = None
 _dictionary_cache_lock = asyncio.Lock()
 
 
-def parse_dictionaries(payload: object) -> tuple[CrossInkDictionary, ...]:
+def parse_dictionaries(
+    payload: object, download_url_prefix: str = DICTIONARY_DOWNLOAD_URL_PREFIX
+) -> tuple[CrossInkDictionary, ...]:
     if isinstance(payload, dict):
         items = payload.get("dictionaries")
         manifest_payload = True
@@ -61,7 +75,7 @@ def parse_dictionaries(payload: object) -> tuple[CrossInkDictionary, ...]:
             or not isinstance(description, str)
         ):
             continue
-        expected_download_url = f"{DICTIONARY_DOWNLOAD_URL_PREFIX}{quote(filename)}"
+        expected_download_url = f"{download_url_prefix}{quote(filename)}"
         if manifest_payload:
             download_url = expected_download_url
         elif not isinstance(download_url, str) or download_url != expected_download_url:
@@ -92,17 +106,20 @@ async def get_crossink_dictionaries() -> tuple[CrossInkDictionary, ...]:
         if _dictionary_cache and now - _dictionary_cache[0] < DICTIONARY_CACHE_SECONDS:
             return _dictionary_cache[1]
 
-        try:
-            async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
-                response = await client.get(
-                    DICTIONARY_MANIFEST_URL,
-                    headers={"Accept": "application/json", "User-Agent": "Inky"},
-                )
-                response.raise_for_status()
-        except httpx.HTTPError as exc:
-            raise CrossInkDictionariesError("Unable to load CrossInk dictionary packages from GitHub.") from exc
+        last_error = None
+        async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
+            for url, prefix in DICTIONARY_SOURCES:
+                try:
+                    response = await client.get(url, headers={"Accept": "application/json", "User-Agent": "Inky"})
+                    response.raise_for_status()
+                    dictionaries = parse_dictionaries(response.json(), prefix)
+                except (httpx.HTTPError, ValueError, CrossInkDictionariesError) as exc:
+                    last_error = exc
+                    continue
+                break
+            else:
+                raise CrossInkDictionariesError("Unable to load CrossInk dictionary packages from GitHub.") from last_error
 
-        dictionaries = parse_dictionaries(response.json())
         _dictionary_cache = (time.monotonic(), dictionaries)
         return dictionaries
 

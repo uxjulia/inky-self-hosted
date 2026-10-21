@@ -118,6 +118,20 @@ Wi-Fi transfers use the reader's local HTTP upload endpoint. USB transfers use C
 
 > **Hotspot mode:** Choose **Create Hotspot** only when the Inky server itself can reach the reader's hotspot, such as when Inky runs locally on the same computer. A typical server on your home network cannot reach a reader hotspot without losing its LAN connection; use **Join Network** or USB instead.
 
+## Downloads and Dictionary Tools
+
+The **Downloads** tab groups the public packages needed by CrossInk devices:
+
+- **Reader Fonts** for book reading.
+- **Dictionary Fonts**, which include IPA and other glyphs used in dictionary definitions.
+- **Ready-made Dictionaries** in StarDict archive format.
+
+Inky reads the available packages from the public [CrossInk assets repository](https://github.com/uxjulia/crossink-assets), using `fonts/cpfonts`, `fonts/dictionary-fonts`, and `dictionaries/English`, then proxies the selected download. No GitHub or R2 credentials are required for users.
+
+During the repository migration, Inky tries the new catalogs first and falls back to the previous repository names and folder paths if needed. ZIP downloads also retry the known locations if a package moves after its catalog was cached. At least one location must remain available; existing Inky installations need this update to use the fallbacks.
+
+Use **Dictionary Tools** to prepare a downloaded dictionary before installing it: upload the archive, download the prepared ZIP, and unzip its folder into `/.dictionaries` or `/dictionaries` on the device SD card.
+
 ## Local Development
 
 After `npm install`, start the Vite frontend and FastAPI backend together:
