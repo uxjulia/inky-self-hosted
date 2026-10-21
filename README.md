@@ -179,7 +179,9 @@ The **Downloads** tab groups the public packages needed by CrossInk devices:
 - **Dictionary Fonts**, which include IPA and other glyphs used in dictionary definitions.
 - **Ready-made Dictionaries** in StarDict archive format.
 
-Inky reads the available packages from the public [CrossInk fonts repository](https://github.com/uxjulia/crossink-fonts) and [CrossInk dictionaries repository](https://github.com/uxjulia/crossink-dictionaries), then proxies the selected download. No GitHub or R2 credentials are required for users.
+Inky reads the available packages from the public [CrossInk assets repository](https://github.com/uxjulia/crossink-assets), using `fonts/cpfonts`, `fonts/dictionary-fonts`, and `dictionaries/English`, then proxies the selected download. No GitHub or R2 credentials are required for users.
+
+During the repository migration, Inky tries the new catalogs first and falls back to the previous repository names and folder paths if needed. ZIP downloads also retry the known locations if a package moves after its catalog was cached. At least one location must remain available; existing Inky installations need this update to use the fallbacks.
 
 Use **Dictionary Tools** to prepare a downloaded dictionary before installing it: upload the archive, download the prepared ZIP, and unzip its folder into `/.dictionaries` or `/dictionaries` on the device SD card. Enable this tool in backend-backed builds with:
 

@@ -32,8 +32,9 @@ from .crossink_firmware import (
     get_crossink_releases,
     get_local_development_release,
 )
-from .crossink_fonts import CrossInkFontsError, get_crossink_fonts
-from .crossink_dictionaries import CrossInkDictionariesError, get_crossink_dictionaries
+from .crossink_assets import asset_download_urls, proxy_asset_download
+from .crossink_fonts import FONT_CATALOGS, CrossInkFontsError, get_crossink_fonts
+from .crossink_dictionaries import DICTIONARY_DOWNLOAD_URL_PREFIXES, CrossInkDictionariesError, get_crossink_dictionaries
 from .db import SessionLocal, get_db, init_db
 from .dictionary_prep import (
     dictionary_archive_suffix,
@@ -263,34 +264,10 @@ async def download_crossink_font(filename: str) -> StreamingResponse:
     if not font:
         raise HTTPException(status_code=404, detail="CrossInk font package is not available.")
 
-    client = httpx.AsyncClient(timeout=httpx.Timeout(30.0, read=None), follow_redirects=True)
-    try:
-        upstream = await client.send(
-            client.build_request(
-                "GET",
-                font.download_url,
-                headers={"Accept-Encoding": "identity", "User-Agent": "Inky"},
-            ),
-            stream=True,
-        )
-        upstream.raise_for_status()
-    except httpx.HTTPError as exc:
-        await client.aclose()
-        raise HTTPException(status_code=502, detail="Unable to download CrossInk font package.") from exc
-
-    async def close_download() -> None:
-        await upstream.aclose()
-        await client.aclose()
-
-    return StreamingResponse(
-        upstream.aiter_bytes(),
-        media_type="application/zip",
-        headers={
-            "Content-Disposition": f'attachment; filename="{font.filename}"',
-            "Content-Length": str(font.size),
-            "Cache-Control": "public, max-age=300",
-        },
-        background=BackgroundTask(close_download),
+    return await proxy_asset_download(
+        font.filename,
+        asset_download_urls(font.filename, FONT_CATALOGS["reader"].download_url_prefixes, font.download_url),
+        "Unable to download CrossInk font package.",
     )
 
 
@@ -318,34 +295,10 @@ async def download_crossink_dictionary_font(filename: str) -> StreamingResponse:
     if not font:
         raise HTTPException(status_code=404, detail="CrossInk dictionary font package is not available.")
 
-    client = httpx.AsyncClient(timeout=httpx.Timeout(30.0, read=None), follow_redirects=True)
-    try:
-        upstream = await client.send(
-            client.build_request(
-                "GET",
-                font.download_url,
-                headers={"Accept-Encoding": "identity", "User-Agent": "Inky"},
-            ),
-            stream=True,
-        )
-        upstream.raise_for_status()
-    except httpx.HTTPError as exc:
-        await client.aclose()
-        raise HTTPException(status_code=502, detail="Unable to download CrossInk dictionary font package.") from exc
-
-    async def close_download() -> None:
-        await upstream.aclose()
-        await client.aclose()
-
-    return StreamingResponse(
-        upstream.aiter_bytes(),
-        media_type="application/zip",
-        headers={
-            "Content-Disposition": f'attachment; filename="{font.filename}"',
-            "Content-Length": str(font.size),
-            "Cache-Control": "public, max-age=300",
-        },
-        background=BackgroundTask(close_download),
+    return await proxy_asset_download(
+        font.filename,
+        asset_download_urls(font.filename, FONT_CATALOGS["dictionary"].download_url_prefixes, font.download_url),
+        "Unable to download CrossInk dictionary font package.",
     )
 
 
@@ -382,44 +335,11 @@ async def download_crossink_dictionary(filename: str) -> StreamingResponse:
     if not dictionary:
         raise HTTPException(status_code=404, detail="Dictionary package is not available.")
 
-    client = httpx.AsyncClient(timeout=httpx.Timeout(30.0, read=None), follow_redirects=True)
-    try:
-        upstream = await client.send(
-            client.build_request(
-                "GET",
-                dictionary.download_url,
-                headers={"Accept-Encoding": "identity", "User-Agent": "Inky"},
-            ),
-            stream=True,
-        )
-        upstream.raise_for_status()
-    except httpx.HTTPError as exc:
-        await client.aclose()
-        raise HTTPException(status_code=502, detail="Unable to download dictionary package.") from exc
-
-    async def close_download() -> None:
-        await upstream.aclose()
-        await client.aclose()
-
-    response_headers = _proxied_download_headers(dictionary.filename, upstream.headers.get("Content-Length"))
-    return StreamingResponse(
-        upstream.aiter_bytes(),
-        media_type="application/zip",
-        headers=response_headers,
-        background=BackgroundTask(close_download),
+    return await proxy_asset_download(
+        dictionary.filename,
+        asset_download_urls(dictionary.filename, DICTIONARY_DOWNLOAD_URL_PREFIXES, dictionary.download_url),
+        "Unable to download dictionary package.",
     )
-
-
-def _proxied_download_headers(filename: str, upstream_content_length: str | None) -> dict[str, str]:
-    """Use the source response size, not potentially stale catalog metadata."""
-
-    headers = {
-        "Content-Disposition": f'attachment; filename="{filename}"',
-        "Cache-Control": "public, max-age=300",
-    }
-    if upstream_content_length and upstream_content_length.isdecimal():
-        headers["Content-Length"] = upstream_content_length
-    return headers
 
 
 @app.get("/api/auth/status")

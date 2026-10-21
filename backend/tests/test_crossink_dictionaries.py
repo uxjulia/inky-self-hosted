@@ -5,12 +5,12 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.crossink_dictionaries import CrossInkDictionariesError, parse_dictionaries
-from app.main import _proxied_download_headers
+from app.crossink_assets import proxied_download_headers
 
 
 class CrossInkDictionaryTests(unittest.TestCase):
     def test_proxy_uses_the_upstream_content_length(self):
-        headers = _proxied_download_headers("WordWeb.zip", "19441059")
+        headers = proxied_download_headers("WordWeb.zip", "19441059")
 
         self.assertEqual(headers["Content-Length"], "19441059")
         self.assertNotEqual(headers["Content-Length"], str(19_453_827))
@@ -33,7 +33,7 @@ class CrossInkDictionaryTests(unittest.TestCase):
         self.assertEqual(dictionaries[0].description, "Learner-focused dictionary.")
         self.assertEqual(
             dictionaries[0].download_url,
-            "https://raw.githubusercontent.com/uxjulia/crossink-dictionaries/main/English/Cambridge.zip",
+            "https://raw.githubusercontent.com/uxjulia/crossink-assets/main/dictionaries/English/Cambridge.zip",
         )
 
     def test_parses_trusted_zip_packages(self):
@@ -43,7 +43,7 @@ class CrossInkDictionaryTests(unittest.TestCase):
                     "type": "file",
                     "name": "Oxford English.zip",
                     "size": 11_602_309,
-                    "download_url": "https://raw.githubusercontent.com/uxjulia/crossink-dictionaries/main/English/Oxford%20English.zip",
+                    "download_url": "https://raw.githubusercontent.com/uxjulia/crossink-assets/main/dictionaries/English/Oxford%20English.zip",
                 },
                 {"type": "dir", "name": "sources"},
             ]

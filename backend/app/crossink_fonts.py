@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import time
 from dataclasses import dataclass
-from urllib.parse import quote, urlparse
+from urllib.parse import quote
 
 import httpx
 
@@ -24,19 +24,30 @@ class CrossInkFont:
 
 @dataclass(frozen=True)
 class CrossInkFontCatalog:
-    contents_api_url: str
-    download_url_prefix: str
+    contents_api_urls: tuple[str, ...]
+    download_url_prefixes: tuple[str, ...]
+
+
+def _font_catalog(directory: str) -> CrossInkFontCatalog:
+    locations = (
+        ("crossink-assets", f"fonts/{directory}"),
+        ("crossink-assets", directory),
+        ("crossink-fonts", f"fonts/{directory}"),
+        ("crossink-fonts", directory),
+    )
+    return CrossInkFontCatalog(
+        contents_api_urls=tuple(
+            f"https://api.github.com/repos/uxjulia/{repo}/contents/{path}" for repo, path in locations
+        ),
+        download_url_prefixes=tuple(
+            f"https://raw.githubusercontent.com/uxjulia/{repo}/main/{path}/" for repo, path in locations
+        ),
+    )
 
 
 FONT_CATALOGS = {
-    "reader": CrossInkFontCatalog(
-        contents_api_url="https://api.github.com/repos/uxjulia/crossink-assets/contents/cpfonts",
-        download_url_prefix="https://raw.githubusercontent.com/uxjulia/crossink-assets/main/cpfonts/",
-    ),
-    "dictionary": CrossInkFontCatalog(
-        contents_api_url="https://api.github.com/repos/uxjulia/crossink-assets/contents/dictionary-fonts",
-        download_url_prefix="https://raw.githubusercontent.com/uxjulia/crossink-assets/main/dictionary-fonts/",
-    ),
+    "reader": _font_catalog("cpfonts"),
+    "dictionary": _font_catalog("dictionary-fonts"),
 }
 
 
@@ -64,7 +75,7 @@ def parse_fonts(payload: object, catalog: CrossInkFontCatalog | None = None) -> 
             or type(size) is not int
             or size <= 0
             or not isinstance(download_url, str)
-            or download_url != f"{catalog.download_url_prefix}{quote(filename)}"
+            or download_url not in tuple(f"{prefix}{quote(filename)}" for prefix in catalog.download_url_prefixes)
         ):
             continue
         fonts.append(CrossInkFont(filename=filename, size=size, download_url=download_url))
@@ -90,21 +101,27 @@ async def get_crossink_fonts(catalog_name: str = "reader") -> tuple[CrossInkFont
         if cached and now - cached[0] < FONT_CACHE_SECONDS:
             return cached[1]
 
-        try:
-            async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
-                response = await client.get(
-                    catalog.contents_api_url,
-                    headers={
-                        "Accept": "application/vnd.github+json",
-                        "User-Agent": "Inky",
-                        "X-GitHub-Api-Version": "2022-11-28",
-                    },
-                )
-                response.raise_for_status()
-        except httpx.HTTPError as exc:
-            raise CrossInkFontsError("Unable to load CrossInk font packages from GitHub.") from exc
+        last_error = None
+        async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
+            for url in catalog.contents_api_urls:
+                try:
+                    response = await client.get(
+                        url,
+                        headers={
+                            "Accept": "application/vnd.github+json",
+                            "User-Agent": "Inky",
+                            "X-GitHub-Api-Version": "2022-11-28",
+                        },
+                    )
+                    response.raise_for_status()
+                    fonts = parse_fonts(response.json(), catalog)
+                except (httpx.HTTPError, ValueError, CrossInkFontsError) as exc:
+                    last_error = exc
+                    continue
+                break
+            else:
+                raise CrossInkFontsError("Unable to load CrossInk font packages from GitHub.") from last_error
 
-        fonts = parse_fonts(response.json(), catalog)
         _font_cache[catalog_name] = (time.monotonic(), fonts)
         return fonts
 
