@@ -348,7 +348,7 @@ function assertOtadataSwitch(ota, expectedApp, expectedSeq) {
 // --- Partition Table Parsing ---
 
 const PARTITION_TYPES = {
-  0x00: { 0x10: 'app-ota_0', 0x11: 'app-ota_1' },
+  0x00: { 0x00: 'app-factory', 0x10: 'app-ota_0', 0x11: 'app-ota_1' },
   0x01: { 0x00: 'data-ota', 0x01: 'data-phy', 0x02: 'data-nvs', 0x03: 'data-coredump', 0x82: 'data-spiffs' },
 };
 
@@ -441,6 +441,28 @@ function extractLayout(partitions) {
 }
 
 // --- Main Flasher Class ---
+
+// Adapted from crosspoint-tools. Picco's factory app is vendor safeboot
+// recovery, so only OTA apps are eligible and there is no factory fallback.
+export function pickBootAppPartition(partitions, otadataRaw = null) {
+  const otaSlots = ['app-ota_0', 'app-ota_1']
+    .map((type) => partitions.find((p) => p.type === type))
+    .filter(Boolean);
+  if (!otaSlots.length || otaSlots[0].type !== 'app-ota_0') {
+    throw new Error('Partition table is missing the OTA app partition. Recovery will not be overwritten.');
+  }
+  const seq = otadataRaw ? parseOtadata(otadataRaw).activeSeq : 0;
+  const target = otaSlots[seq ? (seq - 1) % otaSlots.length : 0];
+  const end = target.offset + target.size;
+  if (target.offset < 0x9000 || target.size <= 0 || end > 0x1000000 ||
+      target.offset % 0x1000 !== 0 || target.size % 0x1000 !== 0) {
+    throw new Error('OTA app partition is outside the safe flash window or is not sector aligned.');
+  }
+  if (partitions.some((p) => p !== target && p.offset < end && p.offset + p.size > target.offset)) {
+    throw new Error('OTA app partition overlaps another partition. Flashing was aborted.');
+  }
+  return target;
+}
 
 export class BrowserFirmwareFlasher {
   // baudrate only matters for devices behind a real USB-UART bridge; native
@@ -682,6 +704,66 @@ export class BrowserFirmwareFlasher {
     step(5, 'done');
 
     return { partition: ota.inactiveApp === 0 ? 'app0' : 'app1', success: true };
+  }
+
+  // Picco keeps its vendor boot region and recovery image. Only overwrite
+  // the app the bootloader already selects; never change otadata or NVS.
+  async flashAppOnly(firmwareData, { onStepChange, onProgress } = {}) {
+    const steps = ['Connect to device', 'Read partition table', 'Flash app partition', 'Reset device'];
+    const step = (idx, status) => { if (onStepChange) onStepChange(idx, steps[idx], status); };
+    await validateFirmwareImage(firmwareData);
+    this.assertImageChip(firmwareData, 'Firmware');
+
+    try {
+      step(0, 'running');
+      await this.connect();
+      step(0, 'done');
+
+      step(1, 'running');
+      const raw = await this.espLoader.readFlash(0x8000, 0x1000);
+      if (raw.length !== 0x1000) throw new Error('Partition table read is incomplete.');
+      for (let offset = 0; offset < raw.length; offset += 32) {
+        const row = raw.subarray(offset, offset + 32);
+        if (row.every((byte) => byte === 0xFF)) break;
+        if (row[0] === 0xEB && row[1] === 0xEB) {
+          if (!isEqualBytes(md5(raw.subarray(0, offset)), row.subarray(16))) {
+            throw new Error('Partition table checksum mismatch.');
+          }
+          break;
+        }
+        if (row[0] !== 0xAA || row[1] !== 0x50) throw new Error('Invalid partition table entry.');
+      }
+      const partitions = parsePartitionTable(raw);
+      const otadata = partitions.find((p) => p.type === 'data-ota');
+      if (otadata && (otadata.size < OTADATA_BYTES || otadata.offset < 0x9000 ||
+          otadata.offset + otadata.size > 0x1000000)) {
+        throw new Error('Invalid OTA data partition.');
+      }
+      const otadataRaw = otadata ? await this.espLoader.readFlash(otadata.offset, OTADATA_BYTES) : null;
+      if (otadataRaw && otadataRaw.length !== OTADATA_BYTES) throw new Error('OTA data read is incomplete.');
+      const target = pickBootAppPartition(partitions, otadataRaw);
+      if (firmwareData.length > target.size) {
+        throw new Error(`Firmware too large: ${firmwareData.length} bytes won't fit in ${target.type} (${target.size} bytes).`);
+      }
+      step(1, 'done');
+
+      step(2, 'running');
+      await this.espLoader.writeFlash({
+        fileArray: [{ data: this.espLoader.ui8ToBstr(firmwareData), address: target.offset }],
+        flashSize: 'keep', flashMode: 'keep', flashFreq: 'keep',
+        eraseAll: false, compress: true,
+        reportProgress: (_, written, total) => { if (onProgress) onProgress('Flash app partition', written, total); },
+      });
+      step(2, 'done');
+
+      step(3, 'running');
+      await this.disconnect(false);
+      step(3, 'done');
+      return { partition: target.type, offset: target.offset };
+    } finally {
+      // Release the serial port after failures so a retry can reconnect.
+      if (this.espLoader) await this.disconnect(true).catch(() => {});
+    }
   }
 
   // --- Full Flash Save ---

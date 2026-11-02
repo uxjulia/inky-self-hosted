@@ -2304,7 +2304,7 @@ function getInitialTheme(): Theme {
 
 function getInitialDevice(): DeviceTarget {
   const stored = window.localStorage.getItem(deviceStorageKey);
-  return stored === "x3" || stored === "x4" || stored === "sticky" ? stored : "x4";
+  return stored === "x3" || stored === "x4" || stored === "sticky" || stored === "picco" ? stored : "x4";
 }
 
 function getInitialTransferMode(): TransferMode {

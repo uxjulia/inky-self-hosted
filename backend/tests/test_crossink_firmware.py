@@ -10,6 +10,7 @@ from app.crossink_firmware import (
     CrossInkFirmwareError,
     DEV_FIRMWARE_DIR_ENV,
     LOCAL_DEVELOPMENT_TAG,
+    SUPPORTED_VARIANTS,
     get_local_development_release,
     parse_prerelease_releases,
     parse_stable_release,
@@ -65,6 +66,11 @@ class CrossInkFirmwareTests(unittest.TestCase):
                         "browser_download_url": "https://github.com/uxjulia/CrossInk/releases/download/v1.4.0/firmware-x4-classic-v1.4.0.bin",
                     },
                     {
+                        "name": "firmware-picco-v1.4.0.bin",
+                        "size": 5_466_576,
+                        "browser_download_url": "https://github.com/uxjulia/CrossInk/releases/download/v1.4.0/firmware-picco-v1.4.0.bin",
+                    },
+                    {
                         "name": "Bitter.zip",
                         "size": 100,
                         "browser_download_url": "https://github.com/uxjulia/CrossInk/releases/download/v1.4.0/Bitter.zip",
@@ -73,8 +79,10 @@ class CrossInkFirmwareTests(unittest.TestCase):
             }
         )
 
+        self.assertIn("picco", SUPPORTED_VARIANTS)
+        self.assertEqual(release.assets["picco"].filename, "firmware-picco-v1.4.0.bin")
         self.assertEqual(release.tag, "v1.4.0")
-        self.assertEqual(set(release.assets), {"x3-x4", "x4-pro", "x4-classic", "sticky"})
+        self.assertEqual(set(release.assets), {"x3-x4", "x4-pro", "x4-classic", "sticky", "picco"})
         self.assertEqual(release.assets["x3-x4"].filename, "firmware-x3-x4-v1.4.0.bin")
         self.assertEqual(release.assets["x4-pro"].filename, "firmware-x4-pro-v1.4.0.bin")
         self.assertEqual(release.assets["x4-classic"].filename, "firmware-x4-classic-v1.4.0.bin")
@@ -146,6 +154,7 @@ class CrossInkFirmwareTests(unittest.TestCase):
                 "firmware-x3-x4-v1.5.0-c1e63f8-RC.bin",
                 "firmware-x4-pro-v1.5.0-c1e63f8-RC.bin",
                 "firmware-x4-classic-v1.5.0-c1e63f8-RC.bin",
+                "firmware-picco-v1.5.0-c1e63f8-RC.bin",
             ]
             return {
                 "tag_name": tag,
@@ -170,7 +179,7 @@ class CrossInkFirmwareTests(unittest.TestCase):
         )
 
         self.assertEqual([item.tag for item in releases], ["rc-development-a1b2c3d"])
-        self.assertEqual(set(releases[0].assets), {"sticky", "x3-x4", "x4-pro", "x4-classic"})
+        self.assertEqual(set(releases[0].assets), {"sticky", "x3-x4", "x4-pro", "x4-classic", "picco"})
         self.assertEqual(
             releases[0].assets["sticky"].filename,
             "firmware-sticky-v1.5.0-c1e63f8-RC.bin",
