@@ -51,7 +51,13 @@ const FILTER_LABELS: Record<Filter, string> = {
   issues: "Needs fixing"
 };
 type Pending =
-  | { kind: "template"; template: Template; source: string; fixture: boolean }
+  | {
+      kind: "template";
+      template: Template;
+      source: string;
+      fixture: boolean;
+      translations: Record<string, string> | null;
+    }
   | { kind: "language"; language: Language; provenance: TranslationSource | null };
 const emptyBaseline = JSON.stringify(EMPTY_LANGUAGE);
 // Keep drafts in page memory across Inky tools; no text is uploaded or saved in browser storage.
@@ -61,6 +67,7 @@ let retainedDraft: {
   language: Language;
   baseline: string;
   fixture: boolean;
+  translations: Record<string, string> | null;
   provenance: TranslationSource | null;
   view: View;
 } = {
@@ -69,6 +76,7 @@ let retainedDraft: {
   language: EMPTY_LANGUAGE,
   baseline: emptyBaseline,
   fixture: false,
+  translations: null,
   provenance: null,
   view: "choose"
 };
@@ -79,10 +87,17 @@ window.addEventListener("beforeunload", (event) => {
   }
 });
 
-export function LanguageToolsPanel() {
+export function LanguageToolsPanel({
+  apiFetch,
+  canFetchReleaseCandidate
+}: {
+  apiFetch: (path: string, init?: RequestInit) => Promise<Response>;
+  canFetchReleaseCandidate: boolean;
+}) {
   const [template, setTemplate] = useState<Template | null>(retainedDraft.template);
   const [source, setSource] = useState(retainedDraft.source);
   const [fixtureSource, setFixtureSource] = useState(retainedDraft.fixture);
+  const [releaseTranslations, setReleaseTranslations] = useState(retainedDraft.translations);
   const [language, setLanguage] = useState<Language>(retainedDraft.language);
   const [baseline, setBaseline] = useState(retainedDraft.baseline);
   const [provenance, setProvenance] = useState<TranslationSource | null>(retainedDraft.provenance);
@@ -120,8 +135,17 @@ export function LanguageToolsPanel() {
   const dirtyRef = useRef(dirty);
   dirtyRef.current = dirty;
   useEffect(() => {
-    retainedDraft = { template, source, language, baseline, fixture: fixtureSource, provenance, view };
-  }, [template, source, language, baseline, fixtureSource, provenance, view]);
+    retainedDraft = {
+      template,
+      source,
+      language,
+      baseline,
+      fixture: fixtureSource,
+      translations: releaseTranslations,
+      provenance,
+      view
+    };
+  }, [template, source, language, baseline, fixtureSource, releaseTranslations, provenance, view]);
   useEffect(
     () => () => {
       const controller = usbTransfer.current;
@@ -184,12 +208,18 @@ export function LanguageToolsPanel() {
     setLoadingLanguage(false);
     setRetryCode("");
   }
-  function apply(next: Template, nextSource: string, fixture = false) {
+  function apply(
+    next: Template,
+    nextSource: string,
+    fixture = false,
+    translations: Record<string, string> | null = null
+  ) {
     cancelTemplate();
     cancelLanguage();
     setTemplate(next);
     setSource(nextSource);
     setFixtureSource(fixture);
+    setReleaseTranslations(translations);
     setLanguage({ ...EMPTY_LANGUAGE, values: {} });
     setBaseline(emptyBaseline);
     setProvenance(null);
@@ -199,13 +229,18 @@ export function LanguageToolsPanel() {
     setError("");
     setView("choose");
   }
-  function offer(next: Template, nextSource: string, fixture = false) {
+  function offer(
+    next: Template,
+    nextSource: string,
+    fixture = false,
+    translations: Record<string, string> | null = null
+  ) {
     if (dirtyRef.current || provenance) {
-      setPending({ kind: "template", template: next, source: nextSource, fixture });
+      setPending({ kind: "template", template: next, source: nextSource, fixture, translations });
       setNotice(
         "The new template is ready, but switching clears your current translation. Download your changes first if you want to keep them."
       );
-    } else apply(next, nextSource, fixture);
+    } else apply(next, nextSource, fixture, translations);
   }
   function applyLanguage(next: Language, nextSource: TranslationSource | null) {
     cancelLanguage();
@@ -237,24 +272,46 @@ export function LanguageToolsPanel() {
       setNotice("You have changes that haven't been saved yet. Opening another language discards them.");
     } else applyLanguage(next, nextSource);
   }
-  async function loadLive() {
+  async function loadLive(releaseCandidate = false) {
     cancelTemplate();
     cancelLanguage();
     const epoch = templateEpoch.current;
     const translationEpoch = languageEpoch.current;
     const controller = new AbortController();
     request.current = controller;
+    const timer = releaseCandidate ? setTimeout(() => controller.abort(), 60000) : undefined;
     setLoading(true);
     setError("");
     setPending(null);
     try {
-      const next = await fetchTemplate(controller.signal);
+      let next: Template;
+      let nextSource = TEMPLATE_URL;
+      let translations: Record<string, string> | null = null;
+      if (releaseCandidate) {
+        const response = await apiFetch("/api/languages/release-candidate", { signal: controller.signal });
+        const bundle = (await response.json()) as {
+          source: string;
+          template: string;
+          translations: Record<string, string>;
+        };
+        next = await parseTemplate(bundle.template);
+        nextSource = bundle.source;
+        translations = bundle.translations;
+      } else next = await fetchTemplate(controller.signal);
       if (!controller.signal.aborted && epoch === templateEpoch.current && translationEpoch === languageEpoch.current)
-        offer(next, TEMPLATE_URL);
+        offer(next, nextSource, false, translations);
     } catch (cause) {
-      if (!controller.signal.aborted && epoch === templateEpoch.current && translationEpoch === languageEpoch.current)
-        setError(cause instanceof Error ? cause.message : "Unable to fetch the template.");
+      if (epoch === templateEpoch.current && translationEpoch === languageEpoch.current) {
+        setError(
+          controller.signal.aborted
+            ? "RC template request stopped or timed out. Try again."
+            : cause instanceof Error
+              ? cause.message
+              : String(cause)
+        );
+      }
     } finally {
+      clearTimeout(timer);
       if (request.current === controller && epoch === templateEpoch.current) setLoading(false);
     }
   }
@@ -323,7 +380,12 @@ export function LanguageToolsPanel() {
           "Existing translations are unavailable for this language in the loaded catalog. Import a matching YAML or create a new language."
         );
       let loaded: Language;
-      if (import.meta.env.DEV) {
+      if (releaseTranslations) {
+        const text = releaseTranslations[registered.translation.filename];
+        if (typeof text !== "string")
+          throw new Error("This RC bundle is missing the selected translation. Reload the RC template.");
+        loaded = await parseExistingLanguage(text, pinnedTemplate, code);
+      } else if (import.meta.env.DEV) {
         if (fixtureSource) {
           const { loadDevelopmentTranslation } = await import("../developmentLanguageFixtures");
           loaded = await parseExistingLanguage(
@@ -340,7 +402,9 @@ export function LanguageToolsPanel() {
         loadedCount: Object.values(loaded.values).filter(Boolean).length,
         label: fixtureSource
           ? "Included development translation"
-          : new URL(registered.translation.filename, TEMPLATE_URL).href,
+          : releaseTranslations
+            ? `${source}#${registered.translation.filename}`
+            : new URL(registered.translation.filename, TEMPLATE_URL).href,
         sha256: registered.translation.sha256
       });
     } catch (cause) {
@@ -497,21 +561,35 @@ export function LanguageToolsPanel() {
     void uploadTranslation(event.dataTransfer.files[0]);
   }
   const templateActions = (
-    <div className="language-actions">
-      <button type="button" onClick={() => void loadLive()} disabled={busy}>
-        <RefreshCw size={15} className={loading ? "spin" : undefined} />
-        {loading ? "Loading template…" : "Reload latest template"}
-      </button>
-      <button type="button" onClick={() => templateInput.current?.click()} disabled={busy}>
-        <Upload size={15} />
-        Load template file
-      </button>
-      {import.meta.env.DEV && (
-        <button type="button" onClick={() => void loadFixture()} disabled={busy}>
-          Use included template (dev)
+    <>
+      <div className="language-actions">
+        <button type="button" onClick={() => void loadLive()} disabled={busy}>
+          <RefreshCw size={15} className={loading ? "spin" : undefined} />
+          {loading ? "Loading template…" : "Reload latest template"}
         </button>
+        <button
+          type="button"
+          onClick={() => void loadLive(true)}
+          disabled={busy || !canFetchReleaseCandidate}
+          title={canFetchReleaseCandidate ? undefined : "RC downloads need desktop Inky or a connected Inky server."}
+        >
+          <Download size={15} />
+          Load latest RC template
+        </button>
+        <button type="button" onClick={() => templateInput.current?.click()} disabled={busy}>
+          <Upload size={15} />
+          Load template file
+        </button>
+        {import.meta.env.DEV && (
+          <button type="button" onClick={() => void loadFixture()} disabled={busy}>
+            Use included template (dev)
+          </button>
+        )}
+      </div>
+      {!canFetchReleaseCandidate && (
+        <p className="language-hint">RC downloads need desktop Inky or a connected Inky server.</p>
       )}
-    </div>
+    </>
   );
   const fieldError = (field: keyof typeof fieldIssues) =>
     (attempted || language[field]) && fieldIssues[field] ? fieldIssues[field] : "";
@@ -542,13 +620,12 @@ export function LanguageToolsPanel() {
 
       {view === "choose" || !template ? (
         <div className="panel language-intro">
-          <p className="eyebrow">
-            Crossink SD languages
-          </p>
+          <p className="eyebrow">Crossink SD languages</p>
           <h2>Translate your reader</h2>
           <p>
-            Edit the words Cross<span className="serif">I</span>nk shows on screen, then download a language file or send it to your SD card over USB
-            (if you have an unlocked device). Your edits stay in this browser until you download or send them.
+            Edit the words Cross<span className="serif">I</span>nk shows on screen, then download a language file or
+            send it to your SD card over USB (if you have an unlocked device). Your edits stay in this browser until you
+            download or send them.
             <br />
             <small>Requires CrossInk 2.0.0 or later on your reader.</small>
           </p>
@@ -579,7 +656,7 @@ export function LanguageToolsPanel() {
               type="button"
               onClick={() =>
                 pending.kind === "template"
-                  ? apply(pending.template, pending.source, pending.fixture)
+                  ? apply(pending.template, pending.source, pending.fixture, pending.translations)
                   : applyLanguage(pending.language, pending.provenance)
               }
             >
@@ -1068,8 +1145,12 @@ export function LanguageToolsPanel() {
           </p>
           <p>
             <strong>
-              {template.status === "local-fixture" ? "Development template (unpublished)" : "Release template"} ·{" "}
-              {template.firmwareVersion}
+              {template.status === "local-fixture"
+                ? "Development template (unpublished)"
+                : releaseTranslations
+                  ? "Release candidate template"
+                  : "Release template"}{" "}
+              · {template.firmwareVersion}
             </strong>
             <br />
             {source}

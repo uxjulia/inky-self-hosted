@@ -1913,7 +1913,7 @@ export default function App() {
           onDownloadPreparedDictionaryFile={downloadPreparedDictionaryFile}
         />
       ) : activeAppTab === "language" ? (
-        <LanguageToolsPanel />
+        <LanguageToolsPanel apiFetch={apiFetch} canFetchReleaseCandidate={!standaloneMode} />
       ) : activeAppTab === "flash" && isPublicApp ? (
         <FlashToolsPanel />
       ) : activeAppTab === "downloads" ? (

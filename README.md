@@ -415,6 +415,13 @@ languages and importing local files, and explicitly show existing translations a
 unavailable. Translation text is processed only in the browser; no translation service or
 backend upload is used.
 
+Under **Template source**, choose **Load latest RC template** to use the newest
+public release candidate with a language bundle. Inky loads its template and
+matching translations together, and asks before replacing an existing draft.
+This option needs desktop Inky or a connected Inky server to fetch GitHub release
+downloads. **Reload latest template** switches back to the configured default
+source. Neither option changes the firmware installed on your reader.
+
 To test against another host, set `VITE_INKY_LANGUAGE_TEMPLATE_URL` in the repo-root
 `.env` or `.env.local`, then restart `npm run dev`:
 

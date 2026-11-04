@@ -84,6 +84,7 @@ from .schemas import (
 )
 from .utils import join_remote, safe_filename
 from .ui_font_routes import router as ui_font_router
+from .language_templates import router as language_template_router
 
 
 logger = logging.getLogger("uvicorn.error")
@@ -105,6 +106,7 @@ app.add_middleware(
     expose_headers=["X-Asset-Body-SHA256", "X-Inky-Ui-Font"],
 )
 app.include_router(ui_font_router)
+app.include_router(language_template_router)
 
 
 @app.middleware("http")
