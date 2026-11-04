@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import path from "node:path";
+import "./dev-env.mjs";
 
 const children = new Set();
 let shuttingDown = false;

@@ -32,7 +32,8 @@ from .crossink_firmware import (
     get_crossink_releases,
     get_local_development_release,
 )
-from .crossink_assets import asset_download_urls, proxy_asset_download
+from .crossink_assets import AssetCatalogError, asset_download_urls, proxy_asset_download, get_catalog, download_asset
+from .asset_validation import AssetValidationError
 from .crossink_fonts import FONT_CATALOGS, CrossInkFontsError, get_crossink_fonts
 from .crossink_dictionaries import DICTIONARY_DOWNLOAD_URL_PREFIXES, CrossInkDictionariesError, get_crossink_dictionaries
 from .db import SessionLocal, get_db, init_db
@@ -82,6 +83,7 @@ from .schemas import (
     WebDavImportRequest,
 )
 from .utils import join_remote, safe_filename
+from .ui_font_routes import router as ui_font_router
 
 
 logger = logging.getLogger("uvicorn.error")
@@ -90,6 +92,7 @@ logger = logging.getLogger("uvicorn.error")
 PUBLIC_TEMP_OPTIMIZE_PATH = "/api/optimizer/epub"
 PUBLIC_SOURCE_OPTIMIZE_SUFFIX = "/optimize-epub"
 PUBLIC_DICTIONARY_PREP_PATH = "/api/dictionaries/prepare"
+PUBLIC_UI_FONT_PREP_PATH = "/api/fonts/prepare"
 PUBLIC_TEMP_OPTIMIZE_SEMAPHORE = asyncio.Semaphore(1)
 
 app = FastAPI(title="Inky API", version="0.1.0", dependencies=[Depends(require_basic_auth)])
@@ -99,7 +102,9 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["X-Asset-Body-SHA256", "X-Inky-Ui-Font"],
 )
+app.include_router(ui_font_router)
 
 
 @app.middleware("http")
@@ -109,6 +114,7 @@ async def block_public_writes(request: Request, call_next):
         and (
             request.url.path == PUBLIC_TEMP_OPTIMIZE_PATH
             or request.url.path == PUBLIC_DICTIONARY_PREP_PATH
+            or request.url.path == PUBLIC_UI_FONT_PREP_PATH
             or (request.url.path.startswith("/api/sources/") and request.url.path.endswith(PUBLIC_SOURCE_OPTIMIZE_SUFFIX))
         )
     )
@@ -238,6 +244,43 @@ async def download_crossink_firmware(tag: str, variant: str) -> StreamingRespons
         },
         background=BackgroundTask(close_download),
     )
+
+
+@app.get("/api/assets/{kind}")
+async def crossink_assets(kind: str, channel: str = "stable", source: str = "", keyset: str = "") -> JSONResponse:
+    try:
+        result = await get_catalog(kind, channel, source, keyset)
+    except AssetCatalogError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/assets/{kind}/{revision}/{code}")
+async def crossink_asset_download(request: Request, kind: str, revision: str, code: str, digest: str,
+                                  channel: str = "stable", source: str = "", keyset: str = "") -> Response:
+    # A closed browser request cancels upstream work too; no transfer job or
+    # partially saved device file survives navigation/cancellation.
+    task = asyncio.create_task(asyncio.wait_for(
+        download_asset(kind, channel, revision, digest, code, source, keyset), timeout=120.0
+    ))
+    try:
+        while not task.done():
+            if await request.is_disconnected():
+                raise asyncio.CancelledError()
+            await asyncio.wait({task}, timeout=0.1)
+        asset = task.result()
+    except (AssetCatalogError, AssetValidationError) as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    except asyncio.TimeoutError as exc:
+        raise HTTPException(status_code=504, detail="Asset verification timed out. Check your connection and retry.") from exc
+    finally:
+        if not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+    return Response(asset.data, media_type=asset.media_type, headers={
+        "Content-Disposition": f'attachment; filename="{asset.filename}"', "Cache-Control": "no-store",
+        "X-Asset-Body-SHA256": hashlib.sha256(asset.data).hexdigest()
+    })
 
 
 @app.get("/api/fonts/crossink")

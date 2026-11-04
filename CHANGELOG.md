@@ -4,6 +4,8 @@
 
 ### Added
 
+- Browser-local CrossInk SD language editor with automatic versioned English template and existing-translation loading, import, validation and YAML downloads.
+
 - Self-hosted companion app for CrossInk devices with OPDS, WebDAV, RSS/Atom, local uploads, and local library browsing.
 - React/Vite frontend, FastAPI backend, SQLite storage, and Docker Compose development/deployment flow.
 - Desktop Electron app with a PyInstaller-packaged FastAPI backend.

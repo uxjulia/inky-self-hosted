@@ -79,5 +79,7 @@ await run([
   "--collect-all",
   "PIL",
   "--collect-all",
-  "py7zr"
+  "py7zr",
+  "--collect-all",
+  "fontTools"
 ]);

@@ -7,6 +7,10 @@ export type SerialTransferResult = {
   response: string;
 };
 
+type SerialDirectoryEntry = { name: string; directory: boolean };
+
+export type SerialOverwriteConfirmation = (filename: string) => Promise<boolean>;
+
 export type SerialStatus = {
   device?: string;
   firmware?: string;
@@ -108,7 +112,8 @@ export async function sendBlobToSerialDevice(
   destinationPath: string,
   progress?: SerialTransferProgress,
   diagnostic?: SerialTransferDiagnostic,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  confirmOverwrite?: SerialOverwriteConfirmation
 ): Promise<SerialTransferResult> {
   return withSerialOperation(async () => {
     throwIfSerialTransferCanceled(signal);
@@ -124,6 +129,15 @@ export async function sendBlobToSerialDevice(
       throwIfSerialTransferCanceled(signal);
       progress?.(2, isRetry ? "Retrying USB upload" : "Connected over USB");
       await ensureSerialFolder(connection, destinationPath, progress, signal);
+      if (confirmOverwrite) {
+        progress?.(4, "Checking for an existing file on the SD card");
+        const entries = await listSerialFolder(connection, normalizeSerialDestinationPath(destinationPath), signal);
+        // SD card filenames are case-insensitive, so ES.yaml also conflicts with es.yaml.
+        const existing = entries.find((entry) => entry.name.toLowerCase() === finalName.toLowerCase());
+        if (existing?.directory) throw new Error(`A folder named ${existing.name} already exists at the destination.`);
+        if (existing && !(await confirmOverwrite(existing.name))) throw createSerialTransferCanceledError();
+        throwIfSerialTransferCanceled(signal);
+      }
       await writeSerialFile(connection, devicePath, blob, progress, diagnostic, signal);
       throwIfSerialTransferCanceled(signal);
       progress?.(100, "Sent to device");
@@ -167,6 +181,7 @@ function isSerialCrcError(error: unknown) {
 
 class SerialConnection {
   private buffer: number[] = [];
+  discardedInputBytes = 0;
   private waiters: ((value: number) => void)[] = [];
   private reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
   private readonly pumpPromise: Promise<void>;
@@ -316,6 +331,7 @@ class SerialConnection {
 
   private pushBufferedByte(byte: number) {
     if (this.buffer.length >= maxIdleSerialBufferBytes) {
+      this.discardedInputBytes += this.buffer.length - maxIdleSerialBufferBytes + 1;
       this.buffer.splice(0, this.buffer.length - maxIdleSerialBufferBytes + 1);
     }
     this.buffer.push(byte);
@@ -397,6 +413,51 @@ async function ensureSerialFolder(
     progress?.(4, `Creating ${current.replace("/sdcard", "") || "/"}`);
     await serialMkdir(connection, current, signal);
   }
+}
+
+async function listSerialFolder(connection: SerialConnection, path: string, signal?: AbortSignal) {
+  const discardedBefore = connection.discardedInputBytes;
+  const pathBytes = textEncoder.encode(path);
+  await connection.write(
+    new Uint8Array([...commandMagic, 0x41, ...u16le(pathBytes.length), ...pathBytes]),
+    serialWriteTimeoutMs,
+    `list ${path}`,
+    undefined,
+    signal
+  );
+  const entries: SerialDirectoryEntry[] = [];
+  let started = false;
+  await readUntil(
+    connection,
+    (line) => {
+      if (line.startsWith("ERR:")) throw new Error(line);
+      if (connection.discardedInputBytes !== discardedBefore)
+        throw new Error("The SD card file list was incomplete. No file was sent.");
+      if (!started) {
+        if (line !== `DIR:${path.replace(/^\/sdcard(?=\/|$)/, "") || "/"}`)
+          throw new Error("Could not verify the SD card folder. No file was sent.");
+        started = true;
+        return false;
+      }
+      if (line === "END") return true;
+      const match = /^(d|f)\|([^|]+)(?:\|(\d+)\|\d+)?$/.exec(line);
+      if (match) {
+        const name = new TextDecoder().decode(Uint8Array.from(match[2], (char) => char.charCodeAt(0)));
+        if (name === "." || name === ".." || /[/\\\x00-\x1f]/.test(name))
+          throw new Error("Invalid filename received from reader.");
+        if (match[1] === "f" && match[3] === undefined)
+          throw new Error("Incomplete file listing received from reader.");
+        entries.push({ name, directory: match[1] === "d" });
+      } else {
+        throw new Error("Unexpected response while checking files on the SD card.");
+      }
+      return false;
+    },
+    10000,
+    `list ${path}`,
+    signal
+  );
+  return entries;
 }
 
 async function serialMkdir(connection: SerialConnection, path: string, signal?: AbortSignal) {

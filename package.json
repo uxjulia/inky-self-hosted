@@ -24,7 +24,11 @@
     "desktop:backend": "node scripts/build-backend-desktop.mjs",
     "desktop:dev": "node scripts/desktop-dev.mjs",
     "desktop:dist": "npm run desktop:backend && npm run build:desktop && electron-builder",
-    "desktop:pack": "npm run desktop:backend && npm run build:desktop && electron-builder --dir"
+    "desktop:pack": "npm run desktop:backend && npm run build:desktop && electron-builder --dir",
+    "test:languages": "node scripts/test-language-editor.mjs",
+    "test:assets": "node scripts/test-asset-downloads.mjs && backend/.venv/bin/python -m unittest discover -s backend/tests -p test_crossink_assets.py",
+    "test:assets:ui": "node scripts/test-asset-downloads-ui.cjs",
+    "test:serial": "node scripts/test-serial-transfer.mjs"
   },
   "build": {
     "appId": "app.inky.reader",
