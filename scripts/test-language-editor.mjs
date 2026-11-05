@@ -47,6 +47,18 @@ try {
   await m.parseTemplate(text); // fixture/upload path works on HTTP LAN origins too
   Object.defineProperty(globalThis, "crypto", { value: originalCrypto, configurable: true });
   const template = await m.parseTemplate(text);
+  const english = m.createEnglishLanguage(template);
+  assert.equal(english.code, "EN-CUSTOM");
+  assert.equal(english.name, "English (custom)");
+  assert.equal(english.keyboard, "EN");
+  assert.equal(english.direction, "ltr");
+  assert.equal(english.values.STR_SETTINGS_TITLE, template.entries.find((e) => e.key === "STR_SETTINGS_TITLE").english);
+  assert.equal(Object.keys(english.values).length, template.entries.length);
+  assert.deepEqual(m.validateLanguage(english, template), []);
+  assert.equal(m.cacheBytes(english, template), 256);
+  english.values.STR_SETTINGS_TITLE = "My settings";
+  assert.deepEqual(m.importLanguage(m.exportLanguage(english, template), template), english);
+  assert.notEqual(m.createEnglishLanguage(template).values.STR_SETTINGS_TITLE, "My settings");
   const language = {
     code: "ZZ",
     name: "Inky integration",

@@ -44,6 +44,14 @@ export type Language = {
   values: Record<string, string>;
 };
 export const EMPTY_LANGUAGE: Language = { code: "", name: "", direction: "ltr", keyboard: "EN", values: {} };
+export function createEnglishLanguage(template: Template): Language {
+  return {
+    ...EMPTY_LANGUAGE,
+    code: "EN-CUSTOM",
+    name: "English (custom)",
+    values: Object.fromEntries(template.entries.map((entry) => [entry.key, entry.english]))
+  };
+}
 const encoder = new TextEncoder();
 export function bytes(value: string) {
   return encoder.encode(value).length;

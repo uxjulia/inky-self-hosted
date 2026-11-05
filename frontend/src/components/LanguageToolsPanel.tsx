@@ -19,6 +19,7 @@ import type { DragEvent, ReactNode } from "react";
 import {
   bytes,
   cacheBytes,
+  createEnglishLanguage,
   EMPTY_LANGUAGE,
   entryIssues,
   exportLanguage,
@@ -194,7 +195,7 @@ export function LanguageToolsPanel({
       `${entry.key} ${entry.english} ${language.values[entry.key] || ""}`.toLowerCase().includes(query.toLowerCase())
   );
   const visible = entries.slice(0, pageCount * PAGE_SIZE);
-  const editable = template?.languages.filter((item) => item.code !== "EN") || [];
+  const editable = template?.languages || [];
   const hasDraft = Boolean(language.code || language.name || provenance || dirty);
   const busy = loading || loadingLanguage || sending;
   function cancelTemplate() {
@@ -250,9 +251,11 @@ export function LanguageToolsPanel({
     setPending(null);
     setError("");
     setNotice(
-      nextSource
-        ? `Loaded ${Object.values(next.values).filter(Boolean).length} translated strings. Empty strings show in English on the reader.`
-        : ""
+      nextSource?.code === "EN"
+        ? "English edits are saved as a custom language. Choose it in your reader's language menu to use your edits."
+        : nextSource
+          ? `Loaded ${Object.values(next.values).filter(Boolean).length} translated strings. Empty strings show in English on the reader.`
+          : ""
     );
     setView("edit");
     setFilter("all");
@@ -371,6 +374,15 @@ export function LanguageToolsPanel({
     setRequestedCode(code);
     if (!code) {
       offerLanguage({ ...EMPTY_LANGUAGE, values: {} }, null);
+      return;
+    }
+    if (code === "EN") {
+      const english = createEnglishLanguage(template);
+      offerLanguage(english, {
+        code,
+        label: "English from the loaded template",
+        loadedCount: Object.values(english.values).filter(Boolean).length
+      });
       return;
     }
     const pinnedTemplate = template;
@@ -732,8 +744,8 @@ export function LanguageToolsPanel({
                   >
                     <option value="">Choose a language…</option>
                     {editable.map((item) => (
-                      <option key={item.code} value={item.code} disabled={!item.translation}>
-                        {item.name} ({item.code}){item.translation ? "" : " · not available"}
+                      <option key={item.code} value={item.code} disabled={item.code !== "EN" && !item.translation}>
+                        {item.name} ({item.code}){item.code === "EN" || item.translation ? "" : " · not available"}
                       </option>
                     ))}
                   </select>
@@ -971,7 +983,11 @@ export function LanguageToolsPanel({
             <div className="language-metadata">
               <Field
                 label="Language code"
-                hint="Short ID used for the file name, like ES or PT-BR."
+                hint={
+                  provenance?.code === "EN"
+                    ? "English edits use a custom code, like EN-CUSTOM. EN is reserved for built-in English."
+                    : "Short ID used for the file name, like ES or PT-BR."
+                }
                 error={fieldError("code")}
               >
                 <input
@@ -984,11 +1000,13 @@ export function LanguageToolsPanel({
                 />
               </Field>
               <datalist id="language-code-options">
-                {editable.map((item) => (
-                  <option key={item.code} value={item.code}>
-                    {item.name}
-                  </option>
-                ))}
+                {editable
+                  .filter((item) => item.code !== "EN")
+                  .map((item) => (
+                    <option key={item.code} value={item.code}>
+                      {item.name}
+                    </option>
+                  ))}
               </datalist>
               <Field
                 label="Language name"

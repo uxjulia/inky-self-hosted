@@ -404,7 +404,10 @@ The start screen offers three paths: **Edit a CrossInk language** loads a
 registered language's current translations, **Open a language file** imports a
 local `.yaml` (button or drag and drop), and **Start a new language** begins from
 English. The firmware version, source commit and compatibility checksums live
-under the collapsed **Template source** section. Spanish, French and
+under the collapsed **Template source** section. Selecting **English (EN)** opens
+the loaded template's English strings as **English (custom)** (`EN-CUSTOM`), ready
+to edit and export. The reader reserves `EN` for built-in English, so select your
+custom language on the reader to use the edited wording. Spanish, French and
 other registered languages use normalized translations from the exact catalog
 snapshot; missing or unsafe source entries remain empty and use English.
 Existing translations are fetched only from checksum-named files relative to the
