@@ -301,7 +301,12 @@ export function LanguageToolsPanel({
       if (!controller.signal.aborted && epoch === templateEpoch.current && translationEpoch === languageEpoch.current)
         offer(next, nextSource, false, translations);
     } catch (cause) {
-      if (epoch === templateEpoch.current && translationEpoch === languageEpoch.current) {
+      // The default template may not be published yet. Show the empty state on first load.
+      if (
+        epoch === templateEpoch.current &&
+        translationEpoch === languageEpoch.current &&
+        (releaseCandidate || templateRef.current)
+      ) {
         setError(
           controller.signal.aborted
             ? "RC template request stopped or timed out. Try again."
@@ -565,10 +570,11 @@ export function LanguageToolsPanel({
       <div className="language-actions">
         <button type="button" onClick={() => void loadLive()} disabled={busy}>
           <RefreshCw size={15} className={loading ? "spin" : undefined} />
-          {loading ? "Loading template…" : "Reload latest template"}
+          {loading ? "Loading template…" : template ? "Reload latest template" : "Try latest template"}
         </button>
         <button
           type="button"
+          className={!template && canFetchReleaseCandidate ? "primary" : undefined}
           onClick={() => void loadLive(true)}
           disabled={busy || !canFetchReleaseCandidate}
           title={canFetchReleaseCandidate ? undefined : "RC downloads need desktop Inky or a connected Inky server."}
@@ -684,10 +690,12 @@ export function LanguageToolsPanel({
 
       {!template && !loading && (
         <div className="panel language-unavailable">
-          <h3>Couldn't load CrossInk's English strings</h3>
+          <h3>Choose a language template</h3>
           <p>
-            Inky needs CrossInk's English template to know which strings can be translated. Check your connection and
-            try again, or load the <code>language-template.json</code> from a firmware release.
+            The latest template isn't available right now.{" "}
+            {canFetchReleaseCandidate
+              ? "Load a release candidate or choose a template file to get started."
+              : "Choose a template file from a firmware release to get started."}
           </p>
           {templateActions}
         </div>
