@@ -87,7 +87,14 @@ export function AssetDownloadsSection({ kind, apiFetch, busy, setBusy }: Props) 
     try {
       const response = await apiFetch(assetDownloadPath(catalog, entry), { signal: abort.signal });
       setPhase("Checking download…");
-      setProgressTotal(isLanguages ? entry.bytes : Number(response.headers.get("content-length")) || undefined);
+      const encoding = response.headers.get("content-encoding");
+      setProgressTotal(
+        isLanguages
+          ? entry.bytes
+          : !encoding || encoding === "identity"
+            ? Number(response.headers.get("content-length")) || undefined
+            : undefined
+      );
       const data = isLanguages
         ? await readVerifiedAsset(response, entry, abort.signal, setProgress)
         : await readHyphenationBundle(response, catalog, entry, abort.signal, setProgress);
@@ -206,7 +213,11 @@ export function AssetDownloadsSection({ kind, apiFetch, busy, setBusy }: Props) 
               {selected.name || HYPHENATION_NAMES[selected.code]} ({selected.code}): {phase}
             </p>
             {!ready && (
-              <progress aria-label={`Downloading ${selected.code}`} max={progressTotal} value={progress ?? undefined} />
+              <progress
+                aria-label={`Downloading ${selected.code}`}
+                max={progressTotal}
+                value={progressTotal ? (progress ?? undefined) : undefined}
+              />
             )}
             <div className="asset-transfer-actions">
               <button type="button" onClick={cancel}>

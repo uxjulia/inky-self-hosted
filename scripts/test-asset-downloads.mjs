@@ -6,6 +6,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { createHash } from "node:crypto";
+import { createServer } from "node:http";
+import { gzipSync } from "node:zlib";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const temporary = mkdtempSync(path.join(tmpdir(), "inky-assets-unit-"));
 try {
@@ -149,6 +151,15 @@ try {
     bytes
   );
   assert.equal(progress, entry.bytes);
+  assert.deepEqual(
+    await m.readVerifiedAsset(
+      new Response(bytes, { headers: { "content-encoding": "gzip", "content-length": "123" } }),
+      entry,
+      new AbortController().signal,
+      () => {}
+    ),
+    bytes
+  );
   for (const bad of [bytes.slice(1), new Uint8Array(bytes.length), new Uint8Array(bytes.length + 1)])
     await assert.rejects(m.readVerifiedAsset(new Response(bad), entry, new AbortController().signal, () => {}));
   await assert.rejects(
@@ -230,6 +241,76 @@ try {
     assert.deepEqual(await archive.file(name).async("uint8array"), new Uint8Array(data));
   assert.match(await archive.file("README.txt").async("string"), /Copy only hyph-fr.cphyph/);
   assert.equal(m.assetFilename("hyphenation", packEntry), "hyph-fr-with-sources.zip");
+  // Production proxies may omit Content-Length or keep the compressed size.
+  // Fetch exposes decompressed bytes, which must still pass the body hash.
+  for (const headers of [{}, { "content-encoding": "gzip", "content-length": "123" }, { "content-encoding": "br" }]) {
+    const wire = encode(collection);
+    const result = await m.readHyphenationBundle(
+      new Response(wire, { headers: { ...headers, "x-asset-body-sha256": sha(wire) } }),
+      selectedPack,
+      packEntry,
+      new AbortController().signal,
+      () => {}
+    );
+    assert.deepEqual(result, packed);
+  }
+  const wire = encode(collection);
+  const server = createServer((request, response) => {
+    const compressed = request.url === "/gzip";
+    const body = compressed ? gzipSync(wire) : wire;
+    response.setHeader("x-asset-body-sha256", sha(wire));
+    if (compressed) {
+      response.setHeader("content-encoding", "gzip");
+      response.setHeader("content-length", String(body.length));
+    }
+    response.write(body.subarray(0, 20));
+    response.end(body.subarray(20));
+  });
+  try {
+    await new Promise((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", resolve);
+    });
+    for (const route of ["/gzip", "/chunked"]) {
+      const response = await fetch(`http://127.0.0.1:${server.address().port}${route}`);
+      if (route === "/chunked") assert.equal(response.headers.get("content-length"), null);
+      else assert.notEqual(Number(response.headers.get("content-length")), wire.length);
+      assert.deepEqual(
+        await m.readHyphenationBundle(response, selectedPack, packEntry, new AbortController().signal, () => {}),
+        packed
+      );
+    }
+  } finally {
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+  }
+  for (const response of [
+    new Response(wire),
+    new Response(wire, { headers: { "x-asset-body-sha256": "f".repeat(64) } }),
+    new Response(wire.subarray(1), { headers: { "x-asset-body-sha256": sha(wire) } })
+  ]) {
+    await assert.rejects(
+      m.readHyphenationBundle(response, selectedPack, packEntry, new AbortController().signal, () => {})
+    );
+  }
+  let oversizedCancelled = false;
+  const oversized = new Response(
+    new ReadableStream({
+      start(controller) {
+        controller.enqueue(new Uint8Array(m.MAX_SOURCE_BUNDLE_WIRE_BYTES + 1));
+      },
+      cancel() {
+        oversizedCancelled = true;
+      }
+    }),
+    { headers: { "content-length": "1", "x-asset-body-sha256": sha(wire) } }
+  );
+  await assert.rejects(
+    m.readHyphenationBundle(oversized, selectedPack, packEntry, new AbortController().signal, () => {}),
+    /exceeds/
+  );
+  assert(oversizedCancelled, "Oversized streams must be cancelled before reading further");
+  console.log("Verified real gzip/chunked HTTP downloads; missing hashes, damaged and oversized bodies reject.");
   for (const mutate of [
     (c) => c.files.pop(),
     (c) => c.files.push(c.files[0]),

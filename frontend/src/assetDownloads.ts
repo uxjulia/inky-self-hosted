@@ -114,11 +114,23 @@ export async function readVerifiedAsset(
   signal: AbortSignal,
   onProgress: (received: number) => void
 ): Promise<Uint8Array> {
-  if (!response.ok || !response.body) throw new Error("Asset download failed. Please retry.");
   const size = response.headers.get("content-length");
-  if (size !== null && (!/^\d+$/.test(size) || Number(size) !== entry.bytes))
+  const encoding = response.headers.get("content-encoding");
+  if ((!encoding || encoding === "identity") && size !== null && (!/^\d+$/.test(size) || Number(size) !== entry.bytes))
     throw new Error("Downloaded size does not match the selected asset.");
-  const data = new Uint8Array(entry.bytes);
+  return readVerifiedBody(response, entry.sha256, entry.bytes, signal, onProgress, entry.bytes);
+}
+
+async function readVerifiedBody(
+  response: Response,
+  digest: string,
+  maxBytes: number,
+  signal: AbortSignal,
+  onProgress: (received: number) => void,
+  expectedBytes?: number
+): Promise<Uint8Array> {
+  if (!response.ok || !response.body) throw new Error("Asset download failed. Please retry.");
+  const chunks: Uint8Array[] = [];
   const reader = response.body.getReader();
   const cancel = () => {
     void reader.cancel().catch(() => {});
@@ -131,12 +143,18 @@ export async function readVerifiedAsset(
       const { done, value } = await reader.read();
       signal.throwIfAborted();
       if (done) break;
-      if (offset + value.length > entry.bytes) throw new Error("Asset exceeds the expected size.");
-      data.set(value, offset);
+      if (offset + value.length > maxBytes) throw new Error("Asset exceeds the expected size.");
+      if (value.length) chunks.push(value);
       offset += value.length;
       onProgress(offset);
     }
-    if (offset !== entry.bytes || sha256Fallback(data) !== entry.sha256)
+    const data = new Uint8Array(offset);
+    let position = 0;
+    for (const chunk of chunks) {
+      data.set(chunk, position);
+      position += chunk.length;
+    }
+    if ((expectedBytes !== undefined && offset !== expectedBytes) || sha256Fallback(data) !== digest)
       throw new Error("Asset size or SHA-256 failed verification. No file was saved.");
     return data;
   } finally {
@@ -176,21 +194,11 @@ export async function readHyphenationBundle(
   const fail = (ok: unknown, message = "Incomplete or invalid pack/source bundle.") => {
     if (!ok) throw new Error(message);
   };
-  const length = response.headers.get("content-length");
   const digest = response.headers.get("x-asset-body-sha256");
-  fail(
-    length &&
-      /^[0-9]+$/.test(length) &&
-      Number(length) > 0 &&
-      Number(length) <= MAX_SOURCE_BUNDLE_WIRE_BYTES &&
-      hash(digest)
-  );
-  const wire = await readVerifiedAsset(
-    response,
-    { ...entry, bytes: Number(length), sha256: digest! },
-    signal,
-    onProgress
-  );
+  fail(hash(digest));
+  // Fetch returns decoded bytes. Proxies may omit Content-Length or report
+  // the compressed size, so bound and hash the actual body instead.
+  const wire = await readVerifiedBody(response, digest!, MAX_SOURCE_BUNDLE_WIRE_BYTES, signal, onProgress);
   const bundle = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(wire));
   fail(
     bundle?.schema === 1 &&
