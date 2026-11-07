@@ -2,15 +2,15 @@ import { ChevronDown, Download, Zap } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   BrowserFirmwareFlasher,
-  fetchStickyBootApp0,
-  fetchStickyBootloader,
-  STICKY_PARTITION_TABLE
+  fetchBootApp0,
+  fetchS3Bootloader,
+  S3_PARTITION_TABLE
 } from "../lib/flasher.js";
 import type { FlashStepState } from "../lib/flasher.js";
 import { crossInkSerialFilters } from "../serialTransfer";
 
-type FlashDeviceId = "xteink" | "x4-pro" | "x4-classic" | "sticky" | "picco";
-type StableVariantId = "x3-x4" | "x4-pro" | "x4-classic" | "sticky" | "picco";
+type FlashDeviceId = "xteink" | "x4-pro" | "x4-classic" | "sticky" | "picco" | "eego_a4";
+type StableVariantId = "x3-x4" | "x4-pro" | "x4-classic" | "sticky" | "picco" | "eego_a4";
 type FlashStatus = { tone: "success" | "error"; message: string } | null;
 type StableReleaseInfo = {
   tag: string;
@@ -26,7 +26,8 @@ const DEVICES: Array<{ id: FlashDeviceId; name: string; detail: string }> = [
   { id: "x4-pro", name: "Xteink X4 Pro", detail: "ESP32-S3 firmware" },
   { id: "x4-classic", name: "Xteink X4 Classic", detail: "ESP32-S3 firmware" },
   { id: "sticky", name: "Seeed Studio Sticky", detail: "ESP32-S3 firmware" },
-  { id: "picco", name: "BOOX Picco", detail: "ESP32-S3 firmware" }
+  { id: "picco", name: "BOOX Picco", detail: "ESP32-S3 firmware" },
+  { id: "eego_a4", name: "EEGO A4", detail: "ESP32-S3 firmware" }
 ];
 
 const DEVICE_CHIPS: Record<FlashDeviceId, string> = {
@@ -34,7 +35,8 @@ const DEVICE_CHIPS: Record<FlashDeviceId, string> = {
   "x4-pro": "ESP32-S3",
   "x4-classic": "ESP32-S3",
   sticky: "ESP32-S3",
-  picco: "ESP32-S3"
+  picco: "ESP32-S3",
+  eego_a4: "ESP32-S3"
 };
 
 function deviceVariantId(device: FlashDeviceId | null): StableVariantId | null {
@@ -48,6 +50,7 @@ function releaseSupportsDevice(release: StableReleaseInfo, device: FlashDeviceId
 function firmwareVariantLabel(variantId: StableVariantId) {
   if (variantId === "x3-x4") return "X3 / X4";
   if (variantId === "picco") return "Picco";
+  if (variantId === "eego_a4") return "EEGO A4";
   if (variantId === "x4-pro") return "X4 Pro";
   if (variantId === "x4-classic") return "X4 Classic";
   return "Sticky";
@@ -83,7 +86,7 @@ const APP_ONLY_STEPS = [
   "Reset device"
 ];
 
-const STICKY_STEPS = [
+const BOOT_REGION_STEPS = [
   "Connect to device",
   "Write bootloader + partition table + firmware",
   "Verify partition table",
@@ -265,7 +268,7 @@ export function FlashToolsPanel() {
     let serialPort: unknown;
     try {
       serialPort = await BrowserFirmwareFlasher.requestPort(
-        device === "x4-pro" || device === "x4-classic" || device === "picco"
+        device === "x4-pro" || device === "x4-classic" || device === "picco" || device === "eego_a4"
           ? [{ usbVendorId: 0x303a }]
           : device === "sticky"
             ? crossInkSerialFilters
@@ -279,7 +282,11 @@ export function FlashToolsPanel() {
     }
 
     const activeSteps =
-      device === "picco" ? APP_ONLY_STEPS : device === "sticky" ? STICKY_STEPS : STANDARD_STEPS;
+      device === "picco"
+        ? APP_ONLY_STEPS
+        : device === "sticky" || device === "eego_a4"
+          ? BOOT_REGION_STEPS
+          : STANDARD_STEPS;
     const states: FlashStepState[] = activeSteps.map(() => "pending");
     setRunning(true);
     setSteps(activeSteps);
@@ -307,14 +314,14 @@ export function FlashToolsPanel() {
         }
       };
 
-      if (device === "sticky") {
-        const [bootloaderData, otadataData] = await Promise.all([fetchStickyBootloader(), fetchStickyBootApp0()]);
+      if (device === "sticky" || device === "eego_a4") {
+        const [bootloaderData, otadataData] = await Promise.all([fetchS3Bootloader(), fetchBootApp0()]);
         const flasher = new BrowserFirmwareFlasher(serialPort, {
           baudrate: 921600,
           expectedChip: DEVICE_CHIPS[device],
           deviceName: DEVICES.find((candidate) => candidate.id === device)?.name
         });
-        await flasher.repairBootRegion(STICKY_PARTITION_TABLE, {
+        await flasher.repairBootRegion(S3_PARTITION_TABLE, {
           ...callbacks,
           bootloaderData,
           firmwareData,
@@ -433,7 +440,9 @@ export function FlashToolsPanel() {
             <h2>Select your device</h2>
           </div>
           <div className="flash-device-grid">
-            {DEVICES.filter((option) => !lockedDevice || (option.id !== "sticky" && option.id !== "picco")).map(
+            {DEVICES.filter(
+              (option) => !lockedDevice || (option.id !== "sticky" && option.id !== "picco" && option.id !== "eego_a4")
+            ).map(
               (option) => (
                 <button
                   key={option.id}
@@ -659,6 +668,8 @@ export function FlashToolsPanel() {
                     </li>
                   </ol>
                 </div>
+              ) : device === "eego_a4" ? (
+                "Connect EEGO A4 over USB and leave the cable connected until flashing completes."
               ) : device === "picco" ? (
                 "Connect Picco over USB. From stock firmware, hold Power and Volume Up (+) together for more than 10 seconds to enter serial flash mode. This is usually unnecessary when already running CrossInk or CrossPoint. Leave USB connected until flashing completes."
               ) : device === "x4-pro" || device === "x4-classic" ? (
@@ -727,6 +738,11 @@ export function FlashToolsPanel() {
                   </strong>
                   {device === "picco" ? (
                     <p>Use USB flashing to install Picco firmware. You can also save the app image for later.</p>
+                  ) : device === "eego_a4" ? (
+                    <p>
+                      Use USB flashing for the first install. An EEGO A4 already running CrossInk can install this{" "}
+                      <code>.bin</code> file from Settings {`>`} System {`>`} SD Card Firmware Update.
+                    </p>
                   ) : device === "x4-pro" || device === "x4-classic" ? (
                     <p>
                       An {device === "x4-classic" ? "X4 Classic" : "X4 Pro"} already running Cross
@@ -792,6 +808,8 @@ export function FlashToolsPanel() {
               <p>
                 {device === "picco"
                   ? "Press and hold the power button to restart Picco."
+                  : device === "eego_a4"
+                  ? "Press the power button to boot EEGO A4."
                   : device === "x4-pro" || device === "x4-classic"
                     ? "Unplug and reconnect the USB cable, then press and hold the power button to boot."
                     : "Unplug and reconnect the USB cable, then reset the device (tap the reset button and then hold power)"}

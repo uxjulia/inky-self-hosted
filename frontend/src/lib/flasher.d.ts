@@ -27,6 +27,6 @@ export class BrowserFirmwareFlasher {
   ): Promise<{ partitions: Partition[] }>;
 }
 
-export const STICKY_PARTITION_TABLE: Partition[];
-export function fetchStickyBootloader(): Promise<Uint8Array>;
-export function fetchStickyBootApp0(): Promise<Uint8Array>;
+export const S3_PARTITION_TABLE: Partition[];
+export function fetchS3Bootloader(): Promise<Uint8Array>;
+export function fetchBootApp0(): Promise<Uint8Array>;

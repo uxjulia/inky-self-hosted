@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
-import { BrowserFirmwareFlasher, parsePartitionTable, pickBootAppPartition } from './flasher.js';
+import { BrowserFirmwareFlasher, parsePartitionTable, pickBootAppPartition, S3_PARTITION_TABLE } from './flasher.js';
 
 // Retail layout from CrossInk's partitions_picco.csv and crosspoint-tools.
 const PICCO_PARTITIONS = [
@@ -168,4 +169,110 @@ test('releases the port after a failed write so flashing can be retried', async 
   const { flasher, disconnects } = mockFlasher({ failWrite: true });
   await assert.rejects(flasher.flashAppOnly(firmware()), /USB disconnected/);
   assert.deepEqual(disconnects, [true]);
+});
+
+// EEGO A4 follows crosspoint-tools' full S3 boot-region install. The shared
+// Sticky assets have the same bytes as its PaperMono bootloader/boot_app0.
+const s3Bootloader = readFileSync(new URL('../../public/firmware/sticky-bootloader.bin', import.meta.url));
+const s3BootApp0 = readFileSync(new URL('../../public/firmware/sticky-boot-app0.bin', import.meta.url));
+const EEGO_PARTITIONS = [
+  { type: 'data-nvs', offset: 0x9000, size: 0x5000 },
+  { type: 'data-ota', offset: 0xe000, size: 0x2000 },
+  { type: 'app-ota_0', offset: 0x10000, size: 0x640000 },
+  { type: 'app-ota_1', offset: 0x650000, size: 0x640000 },
+  { type: 'data-spiffs', offset: 0xc90000, size: 0x360000 },
+  { type: 'data-coredump', offset: 0xff0000, size: 0x10000 },
+];
+
+function mockEegoFlasher({ failWrite = false, corruptReadback = false } = {}) {
+  const flasher = new BrowserFirmwareFlasher(null, {
+    expectedChip: 'ESP32-S3', deviceName: 'EEGO A4', baudrate: 921600,
+  });
+  const writes = [], disconnects = [];
+  let connections = 0;
+  flasher.connect = async () => {
+    connections++;
+    flasher.espLoader = {
+      ui8ToBstr: (data) => Buffer.from(data).toString('latin1'),
+      writeFlash: async (options) => {
+        writes.push(options);
+        if (failWrite) throw new Error('USB disconnected');
+        options.reportProgress(0, 100, 100);
+      },
+      readFlash: async (offset, size) => {
+        assert.equal(offset, 0x8000);
+        assert.equal(size, 0x1000);
+        return corruptReadback ? Buffer.alloc(0x1000, 0xff) : partitionBinary(EEGO_PARTITIONS);
+      },
+    };
+  };
+  flasher.disconnect = async (skipReset) => { disconnects.push(skipReset); flasher.espLoader = null; };
+  return { flasher, writes, disconnects, connections: () => connections };
+}
+
+function eegoInstallOptions(firmwareData = firmware()) {
+  return { firmwareData, bootloaderData: s3Bootloader, otadataData: s3BootApp0 };
+}
+
+test('EEGO shared boot assets match crosspoint-tools and select app0', () => {
+  assert.equal(createHash('sha256').update(s3Bootloader).digest('hex'),
+    '09c6a477ac9b33721e9ea455fda1e29dc5b2f35c85d0b858b693defcab6f19fb');
+  assert.equal(s3Bootloader.readUInt16LE(12), 9); // ESP32-S3
+  assert.equal(s3Bootloader[2], 2); // DIO
+  assert.equal(s3Bootloader[3], 0x4f); // 16 MB, 80 MHz
+  assert.equal(pickBootAppPartition(EEGO_PARTITIONS, s3BootApp0).offset, 0x10000);
+});
+
+test('EEGO install writes reference boot region and app0 while preserving NVS', async () => {
+  const { flasher, writes, disconnects } = mockEegoFlasher();
+  const image = firmware();
+  const steps = [];
+  assert.deepEqual(S3_PARTITION_TABLE, EEGO_PARTITIONS);
+  const result = await flasher.repairBootRegion(S3_PARTITION_TABLE, {
+    ...eegoInstallOptions(image),
+    onStepChange: (...args) => steps.push(args),
+  });
+  assert.deepEqual(result.partitions, EEGO_PARTITIONS);
+  assert.equal(writes.length, 1);
+  const write = writes[0];
+  assert.deepEqual(write.fileArray.map((entry) => entry.address), [0, 0x8000, 0xe000, 0x10000]);
+  assert.equal(write.fileArray[0].data, s3Bootloader.toString('latin1'));
+  assert.deepEqual(parsePartitionTable(Buffer.from(write.fileArray[1].data, 'latin1')), EEGO_PARTITIONS);
+  assert.equal(write.fileArray[2].data, s3BootApp0.toString('latin1'));
+  assert.equal(write.fileArray[3].data, image.toString('latin1'));
+  const nvs = EEGO_PARTITIONS[0];
+  for (const entry of write.fileArray) {
+    assert(entry.address + entry.data.length <= nvs.offset || entry.address >= nvs.offset + nvs.size);
+  }
+  assert.equal(write.eraseAll, false);
+  assert.equal(write.flashMode, 'keep');
+  assert.deepEqual(disconnects, [false]);
+  assert.deepEqual(steps.filter((step) => step[2] === 'done').map((step) => step[0]), [0, 1, 2, 3]);
+});
+
+test('EEGO install rejects bad images before connecting or writing', async () => {
+  for (const [options, error] of [
+    [eegoInstallOptions(Buffer.from('bad firmware')), /header is truncated/],
+    [eegoInstallOptions(firmware(5)), /targets ESP32-C3/],
+    [eegoInstallOptions(firmware(9, 0x640000)), /Firmware too large/],
+    [{ ...eegoInstallOptions(), bootloaderData: firmware(5) }, /Bootloader targets ESP32-C3/],
+    [{ ...eegoInstallOptions(), bootloaderData: Buffer.alloc(24) }, /Invalid bootloader/],
+    [{ ...eegoInstallOptions(), otadataData: Buffer.alloc(0x2001) }, /otadata image too large/],
+  ]) {
+    const { flasher, writes, connections } = mockEegoFlasher();
+    await assert.rejects(flasher.repairBootRegion(S3_PARTITION_TABLE, options), error);
+    assert.equal(connections(), 0);
+    assert.equal(writes.length, 0);
+  }
+});
+
+test('EEGO install releases USB after write or verification failures without resetting', async () => {
+  for (const [options, error] of [
+    [{ failWrite: true }, /USB disconnected/],
+    [{ corruptReadback: true }, /Partition table did not verify/],
+  ]) {
+    const { flasher, disconnects } = mockEegoFlasher(options);
+    await assert.rejects(flasher.repairBootRegion(S3_PARTITION_TABLE, eegoInstallOptions()), error);
+    assert.deepEqual(disconnects, [true]);
+  }
 });
