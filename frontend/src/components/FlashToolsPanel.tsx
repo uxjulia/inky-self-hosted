@@ -27,7 +27,7 @@ const DEVICES: Array<{ id: FlashDeviceId; name: string; detail: string }> = [
   { id: "x4-classic", name: "Xteink X4 Classic", detail: "ESP32-S3 firmware" },
   { id: "sticky", name: "Seeed Studio Sticky", detail: "ESP32-S3 firmware" },
   { id: "picco", name: "BOOX Picco", detail: "ESP32-S3 firmware" },
-  { id: "eego_a4", name: "EEGO A4", detail: "ESP32-S3 firmware" }
+  { id: "eego_a4", name: "EEGO A4 / A4 Lite", detail: "ESP32-S3 firmware" }
 ];
 
 const DEVICE_CHIPS: Record<FlashDeviceId, string> = {
@@ -809,10 +809,10 @@ export function FlashToolsPanel() {
                 {device === "picco"
                   ? "Press and hold the power button to restart Picco."
                   : device === "eego_a4"
-                  ? "Press the power button to boot EEGO A4."
-                  : device === "x4-pro" || device === "x4-classic"
-                    ? "Unplug and reconnect the USB cable, then press and hold the power button to boot."
-                    : "Unplug and reconnect the USB cable, then reset the device (tap the reset button and then hold power)"}
+                    ? "Press the power button to boot EEGO A4."
+                    : device === "x4-pro" || device === "x4-classic"
+                      ? "Unplug and reconnect the USB cable, then press and hold the power button to boot."
+                      : "Unplug and reconnect the USB cable, then reset the device (tap the reset button and then hold power)"}
               </p>
             </section>
           )
