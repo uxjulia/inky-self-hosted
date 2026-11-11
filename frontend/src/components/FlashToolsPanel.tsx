@@ -456,6 +456,11 @@ export function FlashToolsPanel() {
               <span>2</span>
               <h2>Choose firmware</h2>
             </div>
+            {device === "sticky" && (
+              <div className="flash-message warning" role="alert">
+                If you recently purchased a new Sticky with the matte screen, you <strong>MUST</strong> download the latest CrossInk release candidate (RC) for display compatibility since v1.6.1 does not have the right display drivers for your device.
+              </div>
+            )}
             {compatibleStableReleases.length > 0 && (
               <label className="field flash-version-field">
                 <span>
@@ -788,8 +793,8 @@ export function FlashToolsPanel() {
                 {device === "picco"
                   ? "Press and hold the power button to restart Picco."
                   : device === "x4-pro" || device === "x4-classic"
-                  ? "Unplug and reconnect the USB cable, then press and hold the power button to boot."
-                  : "Unplug and reconnect the USB cable, then reset the device (tap the reset button and then hold power)"}
+                    ? "Unplug and reconnect the USB cable, then press and hold the power button to boot."
+                    : "Unplug and reconnect the USB cable, then reset the device (tap the reset button and then hold power)"}
               </p>
             </section>
           )
