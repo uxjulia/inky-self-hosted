@@ -12,7 +12,9 @@ Inky is a self-hosted companion app for [CrossInk](https://github.com/uxjulia/Cr
 - Send EPUB, TXT, XTC, XTCH, BMP, and PNG files to a reader.
 - Transfer over the local network or through Web Serial in Chrome and Edge.
 - Download CrossInk fonts and dictionaries.
-- Prepare StarDict archives for installation on a reader.
+- Prepare StarDict archives and UI fallback fonts for installation on a reader.
+- Edit menu translations in Language Tools and download language and hyphenation packs.
+- Download and flash firmware for Xteink, Sticky, BOOX Picco, and EEGO A4 readers.
 - Scan a host folder as a read-only Local Library.
 
 ## Self-host with Docker
@@ -125,10 +127,15 @@ The **Downloads** tab groups the public packages needed by CrossInk devices:
 - **Reader Fonts** for book reading.
 - **Dictionary Fonts**, which include IPA and other glyphs used in dictionary definitions.
 - **Ready-made Dictionaries** in StarDict archive format.
+- **Languages** as individual translation YAML files.
+- **Hyphenation** packs with their sources and license notices.
+- **UI Fonts** preparation for static regular TTF/OTF fonts.
 
 Inky reads the available packages from the public [CrossInk assets repository](https://github.com/uxjulia/crossink-assets), using `fonts/cpfonts`, `fonts/dictionary-fonts`, and `dictionaries/English`, then proxies the selected download. No GitHub or R2 credentials are required for users.
 
 During the repository migration, Inky tries the new catalogs first and falls back to the previous repository names and folder paths if needed. ZIP downloads also retry the known locations if a package moves after its catalog was cached. At least one location must remain available; existing Inky installations need this update to use the fallbacks.
+
+See [Language and hyphenation downloads](docs/download-assets.md) for installation paths and verification details. Use **Language Tools** to edit an existing translation or create a custom language from the English template. Set `VITE_INKY_LANGUAGE_TEMPLATE_URL` at build time to use a custom template bundle.
 
 Use **Dictionary Tools** to prepare a downloaded dictionary before installing it: upload the archive, download the prepared ZIP, and unzip its folder into `/.dictionaries` or `/dictionaries` on the device SD card.
 
@@ -146,6 +153,9 @@ Useful checks:
 
 ```bash
 npm run build
+npm run test:assets
+npm run test:languages
+npm run test:serial
 npm run format:check
 git diff --check
 ```

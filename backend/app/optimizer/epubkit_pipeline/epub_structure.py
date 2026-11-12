@@ -13,7 +13,7 @@ import json
 import copy
 import posixpath
 from pathlib import Path
-from urllib.parse import unquote, quote
+from urllib.parse import unquote, quote, urlsplit
 
 from lxml import etree
 
@@ -423,6 +423,92 @@ def _find_section_split_container(body):
         container = child
 
 
+def _rewrite_split_link(value: str, resource_path: str, original_path: str,
+                        anchor_targets: dict[tuple[str, str], str]) -> str:
+    try:
+        uri = urlsplit(value)
+    except ValueError:
+        return value
+    if uri.scheme or uri.netloc or not uri.fragment:
+        return value
+
+    original_target = (
+        os.path.abspath(os.path.join(os.path.dirname(original_path), unquote(uri.path)))
+        if uri.path else original_path
+    )
+    destination = anchor_targets.get((original_target, unquote(uri.fragment)))
+    if destination is None:
+        return value
+    current_target = (
+        os.path.abspath(os.path.join(os.path.dirname(resource_path), unquote(uri.path)))
+        if uri.path else resource_path
+    )
+    if current_target == destination:
+        return value
+
+    relative_path = os.path.relpath(destination, os.path.dirname(resource_path)).replace(os.sep, '/')
+    path = quote(relative_path, safe='/') if destination != resource_path or uri.path else ''
+    # Keep the original query and fragment spelling, including percent escapes.
+    path_and_query, separator, fragment = value.partition('#')
+    _, query_separator, query = path_and_query.partition('?')
+    return path + query_separator + query + separator + fragment
+
+
+def _rewrite_split_links(opf_tree, opf_path: str, split_sources: dict[str, str],
+                         anchor_targets: dict[tuple[str, str], str]) -> None:
+    """Repair references after every split, using each part's original URI context."""
+    opf_path = os.path.abspath(opf_path)
+    opf_dir = os.path.dirname(opf_path)
+    resource_paths = set(split_sources)
+    markup_types = {
+        'application/xhtml+xml', 'text/html', 'application/x-dtbncx+xml',
+        'image/svg+xml', 'application/smil+xml',
+    }
+    for item in _find_elements(opf_tree.getroot(), 'item'):
+        try:
+            uri = urlsplit(item.get('href', ''))
+        except ValueError:
+            continue
+        if uri.scheme or uri.netloc or not uri.path:
+            continue
+        path = os.path.abspath(os.path.join(opf_dir, unquote(uri.path)))
+        if item.get('media-type') in markup_types or Path(path).suffix.lower() in {
+            '.xhtml', '.html', '.htm', '.ncx', '.svg', '.smil',
+        }:
+            resource_paths.add(path)
+
+    def rewrite(document, path):
+        changed = False
+        for element in document.getroot().iter():
+            if not _is_element(element):
+                continue
+            for attribute in ('href', 'src', f'{{{NS_XLINK}}}href'):
+                value = element.get(attribute)
+                if not value:
+                    continue
+                updated = _rewrite_split_link(value, path, split_sources.get(path, path), anchor_targets)
+                if updated != value:
+                    element.set(attribute, updated)
+                    changed = True
+        return changed
+
+    # OPF guide references share the same mapping as XHTML/NCX navigation.
+    rewrite(opf_tree, opf_path)
+    for path in sorted(resource_paths):
+        if not os.path.isfile(path):
+            continue
+        parser = etree.XMLParser(recover=True, resolve_entities=False, no_network=True)
+        try:
+            with open(path, 'rb') as resource:
+                document = etree.parse(resource, parser)
+        except etree.XMLSyntaxError:
+            # Preserve unreadable markup for existing repair steps (e.g. NCX regeneration).
+            continue
+        if document.getroot() is not None and rewrite(document, path):
+            with open(path, 'wb') as resource:
+                document.write(resource, xml_declaration=True, encoding='utf-8')
+
+
 def split_long_sections(opf_path: str, enabled: bool = True, word_threshold: int = SECTION_SPLIT_WORD_THRESHOLD,
                         byte_threshold: int = SECTION_SPLIT_BYTE_THRESHOLD,
                         hard_byte_limit: int = SECTION_SPLIT_HARD_BYTE_LIMIT,
@@ -447,6 +533,8 @@ def split_long_sections(opf_path: str, enabled: bool = True, word_threshold: int
 
     split_sections = 0
     split_parts = 0
+    split_sources = {}
+    anchor_targets = {}
     existing_ids = {item.get('id') for item in _find_elements(root, 'item') if item.get('id')}
     itemrefs = list(_find_elements(spine, 'itemref'))
     if source_spine_map is not None:
@@ -479,7 +567,8 @@ def split_long_sections(opf_path: str, enabled: bool = True, word_threshold: int
             continue
 
         parser = etree.XMLParser(recover=True, remove_blank_text=False)
-        doc = etree.parse(str(xhtml_path), parser)
+        with xhtml_path.open('rb') as resource:
+            doc = etree.parse(resource, parser)
         body = doc.find(f'.//{{{NS_XHTML}}}body')
         if body is None:
             matches = doc.xpath('//*[local-name()="body"]')
@@ -589,7 +678,22 @@ def split_long_sections(opf_path: str, enabled: bool = True, word_threshold: int
                 part_container.remove(old_child)
             for node in chunk:
                 part_container.append(copy.deepcopy(node))
-            part_doc.write(str(part_path), xml_declaration=True, encoding='utf-8')
+            original_path = os.path.abspath(xhtml_path)
+            emitted_path = os.path.abspath(part_path)
+            split_sources[emitted_path] = original_path
+            for element in part_doc.getroot().iter():
+                if not _is_element(element):
+                    continue
+                attributes = ['id', '{http://www.w3.org/XML/1998/namespace}id']
+                if etree.QName(element).localname.lower() == 'a':
+                    attributes.append('name')
+                for attribute in attributes:
+                    anchor = element.get(attribute)
+                    if anchor:
+                        # Wrapper/head IDs copied into every part keep their first destination.
+                        anchor_targets.setdefault((original_path, anchor), emitted_path)
+            with part_path.open('wb') as resource:
+                part_doc.write(resource, xml_declaration=True, encoding='utf-8')
             rel_href = Path(os.path.relpath(part_path, opf_dir)).as_posix()
             if source_spine_map is not None:
                 ranges_by_name = {}
@@ -617,7 +721,7 @@ def split_long_sections(opf_path: str, enabled: bool = True, word_threshold: int
                 existing_ids.add(new_id)
                 new_item = etree.SubElement(manifest, f'{{{NS_OPF}}}item')
                 new_item.set('id', new_id)
-                new_item.set('href', Path(rel_href).as_posix())
+                new_item.set('href', quote(Path(rel_href).as_posix(), safe='/'))
                 new_item.set('media-type', 'application/xhtml+xml')
                 added_refs.append(new_id)
 
@@ -633,6 +737,7 @@ def split_long_sections(opf_path: str, enabled: bool = True, word_threshold: int
             source_spine_map['hasSplits'] = True
 
     if split_sections:
+        _rewrite_split_links(tree, opf_path, split_sources, anchor_targets)
         tree.write(opf_path, xml_declaration=True, encoding='utf-8', pretty_print=True)
     return split_sections, split_parts
 

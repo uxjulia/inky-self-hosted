@@ -21,6 +21,7 @@ services:
       args:
         VITE_INKY_APP_MODE: ${VITE_INKY_APP_MODE:-self-hosted}
         VITE_INKY_DICTIONARY_TOOLS: ${VITE_INKY_DICTIONARY_TOOLS:-1}
+        VITE_INKY_LANGUAGE_TEMPLATE_URL: ${VITE_INKY_LANGUAGE_TEMPLATE_URL:-}
     restart: unless-stopped
     depends_on:
       - inky-api

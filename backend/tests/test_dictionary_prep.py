@@ -21,6 +21,7 @@ from fastapi.testclient import TestClient
 
 import app.dictionary_prep as dictionary_prep
 from app.config import get_settings
+from app.dictionary_isolated import prepare_dictionary_zip_isolated
 from app.dictionary_prep import (
     DictionaryPrepError,
     is_supported_dictionary_archive,
@@ -47,6 +48,22 @@ class DictionaryPrepServiceTests(unittest.TestCase):
         self.assertNotIn("sample/sample.dict.dz", names)
         self.assertIn("sample/sample.idx.oft", names)
         self.assertIn("sample/sample.idx.oft.cspt", names)
+
+    def test_isolated_dictionary_prepare_returns_worker_output(self):
+        source = self._zip_dictionary(dict_dz=True)
+        progress_messages: list[str] = []
+
+        result = prepare_dictionary_zip_isolated(
+            source,
+            self.root / "isolated-out",
+            lambda _percent, message: progress_messages.append(message),
+        )
+
+        names = self._zip_names(Path(result["output_path"]))
+        self.assertIn("sample/sample.dict", names)
+        self.assertEqual(progress_messages[0], "Waiting for another conversion to finish")
+        self.assertIn("Preparing dictionary", progress_messages)
+        self.assertIn("Finishing dictionary preparation", progress_messages)
 
     def test_uncompressed_dict_remains_valid(self):
         source = self._zip_dictionary(dict_dz=False)

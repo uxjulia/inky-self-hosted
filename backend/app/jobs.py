@@ -13,8 +13,9 @@ from sqlalchemy.orm import Session
 
 from .config import get_settings
 from .db import SessionLocal
-from .dictionary_prep import prepare_dictionary_zip, schedule_prepared_dictionary_cleanup
-from .heavy_work import HEAVY_WORK_LOCK, WAITING_FOR_HEAVY_WORK_MESSAGE
+from .dictionary_isolated import prepare_dictionary_zip_isolated
+from .dictionary_prep import schedule_prepared_dictionary_cleanup
+from .heavy_work import WAITING_FOR_HEAVY_WORK_MESSAGE
 from .library import send_file_to_device
 from .models import Job, JobStatus, LibraryItem, utc_now
 from .optimizer.isolated import optimize_epub_isolated
@@ -134,11 +135,10 @@ def run_dictionary_prepare_job(
         )
 
         def progress(percent: int, message: str) -> None:
-            set_job(job_id, progress=max(0, min(100, percent)), message=message)
+            status = JobStatus.queued.value if message == WAITING_FOR_HEAVY_WORK_MESSAGE else JobStatus.running.value
+            set_job(job_id, status=status, progress=max(0, min(100, percent)), message=message)
 
-        with HEAVY_WORK_LOCK:
-            set_job(job_id, status=JobStatus.running.value, progress=2, message="Preparing dictionary")
-            result = prepare_dictionary_zip(Path(source_zip), output_dir, progress)
+        result = prepare_dictionary_zip_isolated(Path(source_zip), output_dir, progress)
         result["download_url"] = f"/api/dictionaries/prepared/{job_id}/download"
         set_job(
             job_id,

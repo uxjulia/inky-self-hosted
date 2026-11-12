@@ -225,6 +225,8 @@ class OptimizerServiceTests(unittest.TestCase):
             "x3": (792, 528),
             "x4-pro": (800, 480),
             "sticky": (800, 480),
+            "picco": (800, 480),
+            "eego_a4": (768, 552),
         }
 
         for device, (expected_width, expected_height) in expected_targets.items():

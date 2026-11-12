@@ -4,6 +4,8 @@
 
 ### Added
 
+- Browser-local CrossInk SD language editor with automatic versioned English template and existing-translation loading, import, validation and YAML downloads.
+
 - Self-hosted companion app for CrossInk devices with OPDS, WebDAV, RSS/Atom, local uploads, and local library browsing.
 - React/Vite frontend, FastAPI backend, SQLite storage, and Docker Compose or direct-host deployment.
 - EPUB optimization pipeline for X3/X4 screen targets before sending to a device.

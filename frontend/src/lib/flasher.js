@@ -213,16 +213,8 @@ export const X3_PARTITION_TABLE = [
   { type: 'data-coredump', offset: 0xff0000, size: 0x10000 },
 ];
 
-// Sticky's expected partition layout. X3 and X4 read their layouts directly
-// from the connected device instead of relying on a compiled-in table.
-export const STICKY_PARTITION_TABLE = [
-  { type: 'data-nvs', offset: 0x9000, size: 0x5000 },
-  { type: 'data-ota', offset: 0xe000, size: 0x2000 },
-  { type: 'app-ota_0', offset: 0x10000, size: 0x640000 },
-  { type: 'app-ota_1', offset: 0x650000, size: 0x640000 },
-  { type: 'data-spiffs', offset: 0xc90000, size: 0x360000 },
-  { type: 'data-coredump', offset: 0xff0000, size: 0x10000 },
-];
+// Sticky and EEGO A4 installs use the same standard 16 MB layout as X4.
+export const S3_PARTITION_TABLE = X4_PARTITION_TABLE;
 
 export const CROSSPOINT_KO_PARTITION_TABLE = [
   { type: 'data-nvs', offset: 0x9000, size: 0x5000 },
@@ -348,7 +340,7 @@ function assertOtadataSwitch(ota, expectedApp, expectedSeq) {
 // --- Partition Table Parsing ---
 
 const PARTITION_TYPES = {
-  0x00: { 0x10: 'app-ota_0', 0x11: 'app-ota_1' },
+  0x00: { 0x00: 'app-factory', 0x10: 'app-ota_0', 0x11: 'app-ota_1' },
   0x01: { 0x00: 'data-ota', 0x01: 'data-phy', 0x02: 'data-nvs', 0x03: 'data-coredump', 0x82: 'data-spiffs' },
 };
 
@@ -441,6 +433,28 @@ function extractLayout(partitions) {
 }
 
 // --- Main Flasher Class ---
+
+// Adapted from crosspoint-tools. Picco's factory app is vendor safeboot
+// recovery, so only OTA apps are eligible and there is no factory fallback.
+export function pickBootAppPartition(partitions, otadataRaw = null) {
+  const otaSlots = ['app-ota_0', 'app-ota_1']
+    .map((type) => partitions.find((p) => p.type === type))
+    .filter(Boolean);
+  if (!otaSlots.length || otaSlots[0].type !== 'app-ota_0') {
+    throw new Error('Partition table is missing the OTA app partition. Recovery will not be overwritten.');
+  }
+  const seq = otadataRaw ? parseOtadata(otadataRaw).activeSeq : 0;
+  const target = otaSlots[seq ? (seq - 1) % otaSlots.length : 0];
+  const end = target.offset + target.size;
+  if (target.offset < 0x9000 || target.size <= 0 || end > 0x1000000 ||
+      target.offset % 0x1000 !== 0 || target.size % 0x1000 !== 0) {
+    throw new Error('OTA app partition is outside the safe flash window or is not sector aligned.');
+  }
+  if (partitions.some((p) => p !== target && p.offset < end && p.offset + p.size > target.offset)) {
+    throw new Error('OTA app partition overlaps another partition. Flashing was aborted.');
+  }
+  return target;
+}
 
 export class BrowserFirmwareFlasher {
   // baudrate only matters for devices behind a real USB-UART bridge; native
@@ -684,6 +698,66 @@ export class BrowserFirmwareFlasher {
     return { partition: ota.inactiveApp === 0 ? 'app0' : 'app1', success: true };
   }
 
+  // Picco keeps its vendor boot region and recovery image. Only overwrite
+  // the app the bootloader already selects; never change otadata or NVS.
+  async flashAppOnly(firmwareData, { onStepChange, onProgress } = {}) {
+    const steps = ['Connect to device', 'Read partition table', 'Flash app partition', 'Reset device'];
+    const step = (idx, status) => { if (onStepChange) onStepChange(idx, steps[idx], status); };
+    await validateFirmwareImage(firmwareData);
+    this.assertImageChip(firmwareData, 'Firmware');
+
+    try {
+      step(0, 'running');
+      await this.connect();
+      step(0, 'done');
+
+      step(1, 'running');
+      const raw = await this.espLoader.readFlash(0x8000, 0x1000);
+      if (raw.length !== 0x1000) throw new Error('Partition table read is incomplete.');
+      for (let offset = 0; offset < raw.length; offset += 32) {
+        const row = raw.subarray(offset, offset + 32);
+        if (row.every((byte) => byte === 0xFF)) break;
+        if (row[0] === 0xEB && row[1] === 0xEB) {
+          if (!isEqualBytes(md5(raw.subarray(0, offset)), row.subarray(16))) {
+            throw new Error('Partition table checksum mismatch.');
+          }
+          break;
+        }
+        if (row[0] !== 0xAA || row[1] !== 0x50) throw new Error('Invalid partition table entry.');
+      }
+      const partitions = parsePartitionTable(raw);
+      const otadata = partitions.find((p) => p.type === 'data-ota');
+      if (otadata && (otadata.size < OTADATA_BYTES || otadata.offset < 0x9000 ||
+          otadata.offset + otadata.size > 0x1000000)) {
+        throw new Error('Invalid OTA data partition.');
+      }
+      const otadataRaw = otadata ? await this.espLoader.readFlash(otadata.offset, OTADATA_BYTES) : null;
+      if (otadataRaw && otadataRaw.length !== OTADATA_BYTES) throw new Error('OTA data read is incomplete.');
+      const target = pickBootAppPartition(partitions, otadataRaw);
+      if (firmwareData.length > target.size) {
+        throw new Error(`Firmware too large: ${firmwareData.length} bytes won't fit in ${target.type} (${target.size} bytes).`);
+      }
+      step(1, 'done');
+
+      step(2, 'running');
+      await this.espLoader.writeFlash({
+        fileArray: [{ data: this.espLoader.ui8ToBstr(firmwareData), address: target.offset }],
+        flashSize: 'keep', flashMode: 'keep', flashFreq: 'keep',
+        eraseAll: false, compress: true,
+        reportProgress: (_, written, total) => { if (onProgress) onProgress('Flash app partition', written, total); },
+      });
+      step(2, 'done');
+
+      step(3, 'running');
+      await this.disconnect(false);
+      step(3, 'done');
+      return { partition: target.type, offset: target.offset };
+    } finally {
+      // Release the serial port after failures so a retry can reconnect.
+      if (this.espLoader) await this.disconnect(true).catch(() => {});
+    }
+  }
+
   // --- Full Flash Save ---
 
   async saveFullFlash({ onStepChange, onProgress } = {}) {
@@ -787,64 +861,70 @@ export class BrowserFirmwareFlasher {
     ];
     const step = (idx, status) => { if (onStepChange) onStepChange(idx, steps[idx], status); };
 
-    step(0, 'running');
-    await this.connect();
-    step(0, 'done');
+    try {
+      step(0, 'running');
+      await this.connect();
+      step(0, 'done');
 
-    step(1, 'running');
-    const fileArray = [];
-    if (bootloaderData) {
-      fileArray.push({ data: this.espLoader.ui8ToBstr(bootloaderData), address: 0x0 });
-    }
-    fileArray.push({ data: this.espLoader.ui8ToBstr(buildPartitionTableBinary(table)), address: 0x8000 });
-    // Match PlatformIO's normal upload behavior: update otadata but leave NVS
-    // untouched so saved settings survive the flash. An explicit otadataData
-    // image (boot_app0.bin) overrides the blank app0 fallback.
-    if (otadataData) {
-      fileArray.push({ data: this.espLoader.ui8ToBstr(otadataData), address: otadata.offset });
-    } else {
-      fileArray.push({ data: this.espLoader.ui8ToBstr(new Uint8Array(otadata.size).fill(0xFF)), address: otadata.offset });
-    }
-    if (firmwareData) {
-      fileArray.push({ data: this.espLoader.ui8ToBstr(firmwareData), address: app0.offset });
-    }
-    await this.espLoader.writeFlash({
-      fileArray,
-      flashSize: 'keep', flashMode: 'keep', flashFreq: 'keep',
-      eraseAll: false, compress: true,
-      reportProgress: (_, written, total) => { if (onProgress) onProgress('Write boot region', written, total); },
-    });
-    step(1, 'done');
+      step(1, 'running');
+      const fileArray = [];
+      if (bootloaderData) {
+        fileArray.push({ data: this.espLoader.ui8ToBstr(bootloaderData), address: 0x0 });
+      }
+      fileArray.push({ data: this.espLoader.ui8ToBstr(buildPartitionTableBinary(table)), address: 0x8000 });
+      // Match PlatformIO's normal upload behavior: update otadata but leave NVS
+      // untouched so saved settings survive the flash. An explicit otadataData
+      // image (boot_app0.bin) overrides the blank app0 fallback.
+      if (otadataData) {
+        fileArray.push({ data: this.espLoader.ui8ToBstr(otadataData), address: otadata.offset });
+      } else {
+        fileArray.push({ data: this.espLoader.ui8ToBstr(new Uint8Array(otadata.size).fill(0xFF)), address: otadata.offset });
+      }
+      if (firmwareData) {
+        fileArray.push({ data: this.espLoader.ui8ToBstr(firmwareData), address: app0.offset });
+      }
+      await this.espLoader.writeFlash({
+        fileArray,
+        flashSize: 'keep', flashMode: 'keep', flashFreq: 'keep',
+        eraseAll: false, compress: true,
+        reportProgress: (_, written, total) => { if (onProgress) onProgress('Write boot region', written, total); },
+      });
+      step(1, 'done');
 
-    step(2, 'running');
-    const readBack = parsePartitionTable(await this.espLoader.readFlash(0x8000, 0x1000));
-    if (!matchesPartitionTable(readBack, table)) {
-      throw new Error('Partition table did not verify after write. Reconnect the device and retry.');
+      step(2, 'running');
+      const readBack = parsePartitionTable(await this.espLoader.readFlash(0x8000, 0x1000));
+      if (!matchesPartitionTable(readBack, table)) {
+        throw new Error('Partition table did not verify after write. Reconnect the device and retry.');
+      }
+      this.layout = extractLayout(readBack);
+      step(2, 'done');
+
+      step(3, 'running');
+      await this.disconnect(skipReset);
+      step(3, 'done');
+
+      return { partitions: readBack };
+    } finally {
+      // Release the serial port after failures so a retry can reconnect.
+      if (this.espLoader) await this.disconnect(true).catch(() => {});
     }
-    this.layout = extractLayout(readBack);
-    step(2, 'done');
-
-    step(3, 'running');
-    await this.disconnect(skipReset);
-    step(3, 'done');
-
-    return { partitions: readBack };
   }
 }
 
 // --- Firmware Download Helpers ---
 
-// Sticky's stock bootloader cannot boot the custom app from its OTA slot, so
-// first-time installs replace the boot region as well as the app.
-export async function fetchStickyBootloader() {
+// Sticky and EEGO A4 installs replace the boot region as well as the app.
+// crosspoint-tools uses papermono-bootloader.bin for EEGO A4 (DIO/16MB/80MHz),
+// byte-identical to our bundled Sticky bootloader; share the existing asset.
+export async function fetchS3Bootloader() {
   const res = await fetch('/firmware/sticky-bootloader.bin');
-  if (!res.ok) throw new Error(`Failed to download Sticky bootloader: ${res.status}`);
+  if (!res.ok) throw new Error(`Failed to download ESP32-S3 bootloader: ${res.status}`);
   return new Uint8Array(await res.arrayBuffer());
 }
 
 // Arduino's boot_app0.bin: an initialized otadata image that explicitly
 // selects ota_0, matching what `pio upload` writes at the otadata offset.
-export async function fetchStickyBootApp0() {
+export async function fetchBootApp0() {
   const res = await fetch('/firmware/sticky-boot-app0.bin');
   if (!res.ok) throw new Error(`Failed to download boot_app0: ${res.status}`);
   return new Uint8Array(await res.arrayBuffer());

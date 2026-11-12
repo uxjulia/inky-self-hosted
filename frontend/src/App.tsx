@@ -88,11 +88,13 @@ import {
   sourceTypeShortLabel,
   standaloneRecordToLibraryItem
 } from "./appUtils";
+import { AppTabs, type AppTab } from "./components/AppTabs";
 import { BrowsePanel } from "./components/BrowsePanel";
 import { DictionaryToolsPanel } from "./components/DictionaryToolsPanel";
 import { DevicePanel } from "./components/DevicePanel";
 import { FlashToolsPanel } from "./components/FlashToolsPanel";
 import { FontDownloadsPanel } from "./components/FontDownloadsPanel";
+import { LanguageToolsPanel } from "./components/LanguageToolsPanel";
 import { OptimizerSettingsModal } from "./components/OptimizerSettingsModal";
 import { SourcePanel } from "./components/SourcePanel";
 
@@ -110,7 +112,6 @@ const canUseFlashTools = !isHostedApp;
 const browsePageSize = 25;
 const defaultDeviceHost = isSelfHostedBrowser ? "" : "crosspoint.local";
 const deviceHostPlaceholder = isSelfHostedBrowser ? "192.168." : "crosspoint.local";
-type AppTab = "epub" | "dictionary" | "downloads" | "flash";
 
 export default function App() {
   const libraryLoadSeq = useRef(0);
@@ -1642,13 +1643,15 @@ export default function App() {
 
   function openAppTab(tab: AppTab) {
     const hash =
-      tab === "dictionary"
-        ? "#dictionary-tools"
-        : tab === "downloads"
-          ? "#downloads"
-          : tab === "flash"
-            ? "#flash-tools"
-            : "#epub-optimizer";
+      tab === "language"
+        ? "#language-tools"
+        : tab === "dictionary"
+          ? "#dictionary-tools"
+          : tab === "downloads"
+            ? "#downloads"
+            : tab === "flash"
+              ? "#flash-tools"
+              : "#epub-optimizer";
     if (window.location.hash !== hash) {
       window.location.hash = hash;
     }
@@ -1746,56 +1749,12 @@ export default function App() {
       </header>
 
       {view === "app" && showAppTabs && (
-        <nav className="app-tabs" role="tablist" aria-label="Inky tools">
-          <button
-            id="epub-optimizer-tab"
-            type="button"
-            role="tab"
-            aria-selected={activeAppTab === "epub"}
-            aria-controls="epub-optimizer-panel"
-            className={activeAppTab === "epub" ? "active" : ""}
-            onClick={() => openAppTab("epub")}
-          >
-            EPUB Optimizer
-          </button>
-          {canPrepareDictionaries && (
-            <button
-              id="dictionary-tools-tab"
-              type="button"
-              role="tab"
-              aria-selected={activeAppTab === "dictionary"}
-              aria-controls="dictionary-tools-panel"
-              className={activeAppTab === "dictionary" ? "active" : ""}
-              onClick={() => openAppTab("dictionary")}
-            >
-              Dictionary Tools
-            </button>
-          )}
-          <button
-            id="downloads-tab"
-            type="button"
-            role="tab"
-            aria-selected={activeAppTab === "downloads"}
-            aria-controls="downloads-panel"
-            className={activeAppTab === "downloads" ? "active" : ""}
-            onClick={() => openAppTab("downloads")}
-          >
-            Downloads
-          </button>
-          {canUseFlashTools && (
-            <button
-              id="flash-tools-tab"
-              type="button"
-              role="tab"
-              aria-selected={activeAppTab === "flash"}
-              aria-controls="flash-tools-panel"
-              className={activeAppTab === "flash" ? "active" : ""}
-              onClick={() => openAppTab("flash")}
-            >
-              Flash Tools
-            </button>
-          )}
-        </nav>
+        <AppTabs
+          activeTab={activeAppTab}
+          canPrepareDictionaries={canPrepareDictionaries}
+          canUseFlashTools={canUseFlashTools}
+          onSelect={openAppTab}
+        />
       )}
 
       {view === "help" ? (
@@ -1816,10 +1775,12 @@ export default function App() {
           onPrepareDictionaryZip={prepareDictionaryZip}
           onDownloadPreparedDictionaryFile={downloadPreparedDictionaryFile}
         />
+      ) : activeAppTab === "language" ? (
+        <LanguageToolsPanel apiFetch={apiFetch} canFetchReleaseCandidate={!standaloneMode} />
       ) : activeAppTab === "flash" && canUseFlashTools ? (
         <FlashToolsPanel />
       ) : activeAppTab === "downloads" ? (
-        <FontDownloadsPanel apiFetch={apiFetch} />
+        <FontDownloadsPanel apiFetch={apiFetch} canPrepareUiFont={!standaloneMode} />
       ) : (
         <section
           className="layout"
@@ -2091,7 +2052,9 @@ function getInitialTheme(): Theme {
 
 function getInitialDevice(): DeviceTarget {
   const stored = window.localStorage.getItem(deviceStorageKey);
-  return stored === "x3" || stored === "x4" || stored === "sticky" ? stored : "x4";
+  return stored === "x3" || stored === "x4" || stored === "sticky" || stored === "picco" || stored === "eego_a4"
+    ? stored
+    : "x4";
 }
 
 function getInitialTransferMode(): TransferMode {
@@ -2118,6 +2081,7 @@ function getInitialView(): AppView {
 }
 
 function getInitialAppTab(): AppTab {
+  if (window.location.hash === "#language-tools") return "language";
   if (window.location.hash === "#dictionary-tools") return "dictionary";
   if (window.location.hash === "#downloads" || window.location.hash === "#font-downloads") return "downloads";
   if (canUseFlashTools && window.location.hash === "#flash-tools") return "flash";
