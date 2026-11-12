@@ -91,7 +91,7 @@ class UiFontPreparationTests(unittest.TestCase):
         self.assertEqual(source.read_bytes(), original)
         with zipfile.ZipFile(self.root / "out/prepared.zip") as archive:
             self.assertIn("Test UI/Regular.otf", archive.namelist())
-            self.assertIn(b"/.crosspoint/languages/fonts/", archive.read("INSTALL.txt"))
+            self.assertIn(b"/.crossink/languages/fonts/", archive.read("INSTALL.txt"))
             self.assertIn(b"Fixture license notice", archive.read("Test UI/FONT-NOTICES.txt"))
             output = archive.read("Test UI/Regular.otf")
             self.assertEqual(json.loads(archive.read("font-info.json")), result)

@@ -168,13 +168,13 @@ export function AssetDownloadsSection({ kind, apiFetch, busy, setBusy }: Props) 
         <p>
           {isLanguages ? (
             <>
-              Download a YAML file and copy it to <code>/.crosspoint/languages/</code> on your SD card. On the reader,
+              Download a YAML file and copy it to <code>/.crossink/languages/</code> on your SD card. On the reader,
               choose it in Settings → System → Device → Language.
             </>
           ) : (
             <>
               Download the ZIP with source and notices. Extract it and copy only the <code>.cphyph</code> pack to{" "}
-              <code>/.crosspoint/hyphenation/</code>, then choose Install or Update in the reader’s Hyphenation Packs
+              <code>/.crossink/hyphenation/</code>, then choose Install or Update in the reader’s Hyphenation Packs
               settings. EPUB book language selects the pack independently of UI language. Keep the complete archive when
               sharing the pack; the ZIP itself is not an installable pack.
             </>

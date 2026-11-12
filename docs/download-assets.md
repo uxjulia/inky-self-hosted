@@ -11,7 +11,7 @@ The Languages section loads its list automatically. Choose **Stable** or
 saves that individual file, for example `DE.yaml`; there is no combined-language
 ZIP or template-selection step.
 
-Copy the file to `/.crosspoint/languages/` on the reader's SD card and choose it
+Copy the file to `/.crossink/languages/` on the reader's SD card and choose it
 in **Settings > System > Device > Language**. Downloading a file does not change
 the device's language. Missing or newer menu text falls back to English.
 
@@ -25,7 +25,7 @@ built in; the nine external packs are listed separately.
 
 **Download** fetches and verifies one pack with its original sources and license
 notices. **Save ZIP** saves that selected pack's archive. Extract it, copy only
-`hyph-<code>.cphyph` to `/.crosspoint/hyphenation/`, then select **Install** in the
+`hyph-<code>.cphyph` to `/.crossink/hyphenation/`, then select **Install** in the
 reader's Hyphenation Packs settings. Keep the complete archive when sharing a
 pack. Inky does not execute or automatically extract downloaded sources.
 

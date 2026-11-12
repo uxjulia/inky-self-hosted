@@ -161,7 +161,7 @@ export function UiFontPreparation({ apiFetch }: Props) {
             <div className="form-help dictionary-help">
               <p>
                 Extract the ZIP and copy the <strong>{prepared.result.family}</strong> folder into{" "}
-                <code>/.crosspoint/languages/fonts/</code> on your SD card. Move any previous regular font out of that
+                <code>/.crossink/languages/fonts/</code> on your SD card. Move any previous regular font out of that
                 family folder first.
               </p>
               <p>

@@ -183,7 +183,7 @@ Inky reads the available packages from the public [CrossInk assets repository](h
 
 **Languages** lists individual YAML downloads from the same GitHub asset repository.
 Choose **Stable** or **Release candidate**, then **Download YAML** for the language
-you want. Copy the file into `/.crosspoint/languages/` on your SD card and select
+you want. Copy the file into `/.crossink/languages/` on your SD card and select
 it in the reader's Language settings. No template upload or device connection is
 needed to download a language. Missing translations fall back to English.
 
@@ -210,7 +210,7 @@ that device loading or appearance has been verified. A prepared font can still
 exceed a reader's available memory. Variable fonts, collections, and bold or
 italic files are not accepted as the required regular face.
 
-Extract the ZIP and copy its family folder into `/.crosspoint/languages/fonts/`
+Extract the ZIP and copy its family folder into `/.crossink/languages/fonts/`
 on the SD card. Move any old regular font out of that family folder first; files
 directly in `fonts` are ignored, and duplicate regular styles hide the family.
 Exit USB Drive or eject the card, then select the folder through
@@ -457,7 +457,7 @@ Untranslated / Changed / Needs fixing** filters. **Language details** (code, nat
 name, direction, keyboard) opens automatically for new languages. **Download for SD
 card** checks the file first and, if anything needs fixing, lists the problems and
 filters to the affected strings. Copy the resulting lowercase `.yaml` file to
-`/.crosspoint/languages/` on the reader SD card, then select it in
+`/.crossink/languages/` on the reader SD card, then select it in
 **Settings → System → Device → Language**. Empty fields are omitted and use
 English. The UI preserves all existing `STR_` IDs; key renaming or regrouping is
 future work. Translation does not add font glyphs, CJK coverage, shaping rules or
