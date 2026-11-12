@@ -83,7 +83,7 @@ export function UiFontPreparation({ apiFetch }: Props) {
           <ChevronDown className="downloads-section-chevron" size={22} aria-hidden="true" />
           <div>
             <h3>Prepare UI Fallback Font</h3>
-            <p>Prepare a font that fills missing characters in CrossInk menus and filenames.</p>
+            <p>Prepare a font that fills missing characters in CrossInk menus and filenames. This tool compresses large font files to reduce font-loading overhead when possible.</p>
           </div>
         </div>
       </summary>
