@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { DragEvent, FormEvent, KeyboardEvent } from "react";
 import { optimizeEpubInBrowser } from "./browserEpubOptimizer";
 import { createClientId } from "./clientId";
+import { apiErrorMessage } from "./apiErrors";
 import { probeStandaloneDevice, sendBlobToDevice } from "./deviceTransfer";
 import { deviceTargetDefinition } from "./deviceTargets";
 import { HelpPage } from "./HelpPage";
@@ -2397,8 +2398,7 @@ async function api<T = unknown>(path: string, init: RequestInit & { rawBody?: bo
     window.sessionStorage.removeItem(authStorageKey);
   }
   if (!response.ok) {
-    const text = await response.text();
-    throw new Error(text || response.statusText);
+    throw new Error(await apiErrorMessage(response));
   }
   const contentType = response.headers.get("content-type") || "";
   if (contentType.includes("application/json")) {
@@ -2416,8 +2416,7 @@ async function apiFetch(path: string, init: RequestInit = {}) {
     window.sessionStorage.removeItem(authStorageKey);
   }
   if (!response.ok) {
-    const text = await response.text();
-    throw new Error(text || response.statusText);
+    throw new Error(await apiErrorMessage(response));
   }
   return response;
 }
@@ -2425,8 +2424,7 @@ async function apiFetch(path: string, init: RequestInit = {}) {
 async function publicApi<T = unknown>(path: string): Promise<T> {
   const response = await fetch(`${getApiBaseUrl()}${path}`);
   if (!response.ok) {
-    const text = await response.text();
-    throw new Error(text || response.statusText);
+    throw new Error(await apiErrorMessage(response));
   }
   return response.json();
 }
