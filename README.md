@@ -379,6 +379,36 @@ Python dependencies match that platform.
 Wi-Fi sends use CrossInk's HTTP `/upload` endpoint. USB sends use the browser
 Web Serial API and the reader's `CMND` serial file-write protocol.
 
+## USB Reading Sync
+
+1. Install CrossInk firmware with **Sync Book** and **Sync Books** support for Inky.
+2. Connect your reader by USB, outside USB Drive mode. Leave an EPUB open to
+   sync it, or return to **Home** to choose other books.
+3. Open **Reading Sync** in Inky and enter your CrossPoint Sync server, username,
+   and password. Use the same account as your other readers.
+4. Click **Sync Book** to sync the open EPUB. The reader saves its current page
+   before syncing and reopens the book afterward. From **Home**, choose
+   **One book** to pick an EPUB or XTC, or **All books** to sync the SD card.
+   Select reading stats and clippings if you want to include them.
+5. Smart Sync uses the furthest reading position. With Ask on Conflicts, choose
+   **Use reader**, **Use server**, or **Skip book** in Inky. When the selected
+   book has no local position, Inky can offer to restore it from the server.
+
+USB bulk progress checks EPUBs with saved positions. The device's Wi-Fi bulk
+sync can use the server's change feed. EPUB and XTC can both sync reading stats,
+and EPUBs can sync clippings in both directions. Stats and clippings require
+CrossPoint Sync's extension APIs.
+
+Your computer needs internet; the reader does not need Wi-Fi or a sync account
+configured on the device. If it has an account configured, use the same server
+and username for stats so its pending sessions stay with the correct account.
+Interrupted transfers can be retried without adding duplicate reading time or
+clippings. Data is acknowledged on the reader only after the server confirms it.
+The server address and username are remembered locally; the password is kept
+only while Reading Sync is open. Custom servers must support KOSync and allow
+requests from Inky's origin. USB access requires Inky desktop or a browser with
+Web Serial support.
+
 ## Architecture Notes
 
 - `backend/app/connectors.py` handles OPDS, WebDAV, and RSS/Atom browsing.

@@ -94,6 +94,7 @@ import {
 import { AppTabs, type AppTab } from "./components/AppTabs";
 import { BrowsePanel } from "./components/BrowsePanel";
 import { DictionaryToolsPanel } from "./components/DictionaryToolsPanel";
+import { ProgressSyncPanel } from "./components/ProgressSyncPanel";
 import { DevicePanel } from "./components/DevicePanel";
 import { FlashToolsPanel } from "./components/FlashToolsPanel";
 import { FontDownloadsPanel } from "./components/FontDownloadsPanel";
@@ -1745,13 +1746,15 @@ export default function App() {
     const hash =
       tab === "language"
         ? "#language-tools"
-        : tab === "dictionary"
-          ? "#dictionary-tools"
-          : tab === "downloads"
-            ? "#downloads"
-            : tab === "flash"
-              ? "#flash-tools"
-              : "#epub-optimizer";
+        : tab === "sync"
+          ? "#progress-sync"
+          : tab === "dictionary"
+            ? "#dictionary-tools"
+            : tab === "downloads"
+              ? "#downloads"
+              : tab === "flash"
+                ? "#flash-tools"
+                : "#epub-optimizer";
     if (window.location.hash !== hash) {
       window.location.hash = hash;
     }
@@ -1913,6 +1916,8 @@ export default function App() {
           onPrepareDictionaryZip={prepareDictionaryZip}
           onDownloadPreparedDictionaryFile={downloadPreparedDictionaryFile}
         />
+      ) : activeAppTab === "sync" ? (
+        <ProgressSyncPanel />
       ) : activeAppTab === "language" ? (
         <LanguageToolsPanel apiFetch={apiFetch} canFetchReleaseCandidate={!standaloneMode} />
       ) : activeAppTab === "flash" && isPublicApp ? (
@@ -2295,6 +2300,7 @@ function getInitialView(): AppView {
 }
 
 function getInitialAppTab(): AppTab {
+  if (window.location.hash === "#progress-sync") return "sync";
   if (window.location.hash === "#language-tools") return "language";
   if (window.location.hash === "#dictionary-tools") return "dictionary";
   if (window.location.hash === "#downloads" || window.location.hash === "#font-downloads") return "downloads";

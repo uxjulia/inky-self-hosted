@@ -29,7 +29,8 @@
     "test:api-errors": "node scripts/test-api-errors.mjs",
     "test:assets": "node scripts/test-asset-downloads.mjs && backend/.venv/bin/python -m unittest discover -s backend/tests -p test_crossink_assets.py",
     "test:assets:ui": "node scripts/test-asset-downloads-ui.cjs",
-    "test:serial": "node scripts/test-serial-transfer.mjs"
+    "test:serial": "node scripts/test-serial-transfer.mjs",
+    "test:sync": "node scripts/test-progress-sync.mjs"
   },
   "build": {
     "appId": "app.inky.reader",

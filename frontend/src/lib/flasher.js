@@ -70,7 +70,7 @@ const MD5_S = [
   6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21,
 ];
 
-function md5(input) {
+export function md5(input) {
   const bitLen = input.length * 8;
   const paddedLen = (Math.floor((input.length + 8) / 64) + 1) * 64;
   const msg = new Uint8Array(paddedLen);
