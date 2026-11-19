@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { DragEvent, FormEvent, KeyboardEvent } from "react";
 import { optimizeEpubInBrowser } from "./browserEpubOptimizer";
 import { createClientId } from "./clientId";
+import { apiErrorMessage } from "./apiErrors";
 import { probeStandaloneDevice, sendBlobToDevice } from "./deviceTransfer";
 import { deviceTargetDefinition } from "./deviceTargets";
 import { HelpPage } from "./HelpPage";
@@ -91,6 +92,7 @@ import {
 import { AppTabs, type AppTab } from "./components/AppTabs";
 import { BrowsePanel } from "./components/BrowsePanel";
 import { DictionaryToolsPanel } from "./components/DictionaryToolsPanel";
+import { ProgressSyncPanel } from "./components/ProgressSyncPanel";
 import { DevicePanel } from "./components/DevicePanel";
 import { FlashToolsPanel } from "./components/FlashToolsPanel";
 import { FontDownloadsPanel } from "./components/FontDownloadsPanel";
@@ -1645,13 +1647,15 @@ export default function App() {
     const hash =
       tab === "language"
         ? "#language-tools"
-        : tab === "dictionary"
-          ? "#dictionary-tools"
-          : tab === "downloads"
-            ? "#downloads"
-            : tab === "flash"
-              ? "#flash-tools"
-              : "#epub-optimizer";
+        : tab === "sync"
+          ? "#progress-sync"
+          : tab === "dictionary"
+            ? "#dictionary-tools"
+            : tab === "downloads"
+              ? "#downloads"
+              : tab === "flash"
+                ? "#flash-tools"
+                : "#epub-optimizer";
     if (window.location.hash !== hash) {
       window.location.hash = hash;
     }
@@ -1775,6 +1779,8 @@ export default function App() {
           onPrepareDictionaryZip={prepareDictionaryZip}
           onDownloadPreparedDictionaryFile={downloadPreparedDictionaryFile}
         />
+      ) : activeAppTab === "sync" ? (
+        <ProgressSyncPanel />
       ) : activeAppTab === "language" ? (
         <LanguageToolsPanel apiFetch={apiFetch} canFetchReleaseCandidate={!standaloneMode} />
       ) : activeAppTab === "flash" && canUseFlashTools ? (
@@ -2081,6 +2087,7 @@ function getInitialView(): AppView {
 }
 
 function getInitialAppTab(): AppTab {
+  if (window.location.hash === "#progress-sync") return "sync";
   if (window.location.hash === "#language-tools") return "language";
   if (window.location.hash === "#dictionary-tools") return "dictionary";
   if (window.location.hash === "#downloads" || window.location.hash === "#font-downloads") return "downloads";
@@ -2184,8 +2191,7 @@ async function api<T = unknown>(path: string, init: RequestInit & { rawBody?: bo
     window.sessionStorage.removeItem(authStorageKey);
   }
   if (!response.ok) {
-    const text = await response.text();
-    throw new Error(text || response.statusText);
+    throw new Error(await apiErrorMessage(response));
   }
   const contentType = response.headers.get("content-type") || "";
   if (contentType.includes("application/json")) {
@@ -2203,8 +2209,7 @@ async function apiFetch(path: string, init: RequestInit = {}) {
     window.sessionStorage.removeItem(authStorageKey);
   }
   if (!response.ok) {
-    const text = await response.text();
-    throw new Error(text || response.statusText);
+    throw new Error(await apiErrorMessage(response));
   }
   return response;
 }
@@ -2212,8 +2217,7 @@ async function apiFetch(path: string, init: RequestInit = {}) {
 async function publicApi<T = unknown>(path: string): Promise<T> {
   const response = await fetch(`${getApiBaseUrl()}${path}`);
   if (!response.ok) {
-    const text = await response.text();
-    throw new Error(text || response.statusText);
+    throw new Error(await apiErrorMessage(response));
   }
   return response.json();
 }

@@ -39,7 +39,7 @@ import type { Language, Template } from "../languageEditor";
 import { isSerialTransferCanceled, sendBlobToSerialDevice, serialTransferSupported } from "../serialTransfer";
 
 // CrossInk development: lib/LanguageCache/LanguageCache.h, language_cache::DIRECTORY.
-const LANGUAGE_DIRECTORY = "/.crosspoint/languages";
+const LANGUAGE_DIRECTORY = "/.crossink/languages";
 
 type TranslationSource = { code: string; label: string; loadedCount: number; sha256?: string };
 type View = "choose" | "edit";
@@ -542,7 +542,7 @@ export function LanguageToolsPanel({
         setTransferStatus(null);
         setError(
           message.includes("ERR:protected_path")
-            ? "Enable Show Hidden Files on your reader, return to Home, then try again. CrossInk needs this setting to write to /.crosspoint/languages/."
+            ? "Enable Show Hidden Files on your reader, return to Home, then try again. CrossInk needs this setting to write to /.crossink/languages/."
             : message.includes("ERR:not_on_home")
               ? "Return to the reader's Home screen, then try sending again."
               : `USB send failed: ${message}`
@@ -775,7 +775,7 @@ export function LanguageToolsPanel({
               <FileUp size={22} aria-hidden="true" />
               <h3>Open a language file</h3>
               <p>
-                Continue a file you downloaded earlier, or one from <code>/.crosspoint/languages/</code> on your SD
+                Continue a file you downloaded earlier, or one from <code>/.crossink/languages/</code> on your SD
                 card. Drop a <code>.yaml</code> file here.
               </p>
               <button

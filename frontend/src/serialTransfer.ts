@@ -1,5 +1,13 @@
 export type SerialTransferProgress = (percent: number, message: string) => void;
 export type SerialTransferDiagnostic = (message: string) => void;
+export type SerialSyncHttpRequest = {
+  method: "GET" | "PUT";
+  endpoint: string;
+  body: Uint8Array;
+  maxResponse: number;
+};
+export type SerialSyncHttpResponse = { status: number; body: Uint8Array };
+export type SerialSyncHttpRelay = (request: SerialSyncHttpRequest) => Promise<SerialSyncHttpResponse>;
 
 export type SerialTransferResult = {
   destination_path: string;
@@ -57,7 +65,7 @@ const serialAckTimeoutMs = 45000;
 const serialWriteTimeoutMs = 45000;
 const serialOpenDrainMs = 200;
 const serialCloseTimeoutMs = 1500;
-const maxIdleSerialBufferBytes = 8192;
+const maxIdleSerialBufferBytes = 16384;
 const serialTransferCanceledMessage = "USB send canceled";
 let activeSerialOperation: Promise<unknown> | null = null;
 let retainedSerialConnection: SerialConnection | null = null;
@@ -101,6 +109,160 @@ export async function probeSerialDevice(): Promise<Record<string, unknown>> {
           "USB serial opened, but the reader did not answer Inky's serial transfer protocol. Install CrossInk firmware with USB serial transfer support."
         );
       }
+      throw error;
+    }
+  });
+}
+
+/** One offline progress operation, serialized with uploads and connection probes. */
+export async function requestSerialProgressSync<T>(
+  request: Record<string, unknown>,
+  signal?: AbortSignal,
+  relay?: SerialSyncHttpRelay
+): Promise<T> {
+  const payload = new TextEncoder().encode(JSON.stringify(request));
+  if (!payload.length || payload.length > 12288) throw new Error("The sync request is too large.");
+  return withSerialOperation(async () => {
+    const connection = await openSerialConnection();
+    let relaying = false;
+    try {
+      await connection.write(
+        new Uint8Array([...commandMagic, 0x50, ...u16le(payload.length)]),
+        undefined,
+        undefined,
+        undefined,
+        signal
+      );
+      await readUntil(connection, (line) => line === "READY", 5000, "USB sync", signal);
+      for (let at = 0; at < payload.length; at += 256) {
+        await connection.write(payload.slice(at, at + 256), undefined, undefined, undefined, signal);
+        await readAck(connection, 5000, "USB sync chunk", undefined, undefined, signal);
+      }
+      await connection.write(new Uint8Array(u32le(crc32(payload))), undefined, undefined, undefined, signal);
+      let header: string;
+      while (true) {
+        header = await readUntil(
+          connection,
+          (line) => line.startsWith("SYNC:") || line.startsWith("HTTP:"),
+          120000,
+          "USB sync",
+          signal
+        );
+        if (header.startsWith("SYNC:")) break;
+        relaying = true;
+        const metaSize = Number(header.slice(5));
+        if (!Number.isInteger(metaSize) || metaSize < 2 || metaSize > 255 || !relay)
+          throw new Error("Invalid USB sync network request.");
+        const readBytes = async (length: number) => {
+          const bytes = new Uint8Array(length);
+          const deadline = Date.now() + 10000;
+          for (let i = 0; i < length; i++)
+            bytes[i] = await connection.readByte(Math.max(1, deadline - Date.now()), signal);
+          return bytes;
+        };
+        const metadata = await readBytes(metaSize);
+        const descriptor = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(metadata));
+        if (
+          !descriptor ||
+          !["GET", "PUT"].includes(descriptor.method) ||
+          typeof descriptor.endpoint !== "string" ||
+          descriptor.endpoint.length > 180 ||
+          !Number.isInteger(descriptor.bytes) ||
+          descriptor.bytes < 0 ||
+          descriptor.bytes > 32768 ||
+          !Number.isInteger(descriptor.max_response) ||
+          descriptor.max_response < 1 ||
+          descriptor.max_response > 32768 ||
+          (descriptor.method === "GET" && descriptor.bytes !== 0)
+        )
+          throw new Error("Invalid USB sync network request.");
+        await connection.write(new Uint8Array([6]), undefined, undefined, undefined, signal);
+        const body = new Uint8Array(descriptor.bytes);
+        for (let at = 0; at < body.length; at += 256) {
+          body.set(await readBytes(Math.min(256, body.length - at)), at);
+          await connection.write(new Uint8Array([6]), undefined, undefined, undefined, signal);
+        }
+        const checksum = await readBytes(4);
+        if (crc32(new Uint8Array([...metadata, ...body])) !== new DataView(checksum.buffer).getUint32(0, true))
+          throw new Error("The USB sync network request was incomplete.");
+        const response = await relay({
+          method: descriptor.method,
+          endpoint: descriptor.endpoint,
+          body,
+          maxResponse: descriptor.max_response
+        });
+        signal?.throwIfAborted();
+        if (
+          !Number.isInteger(response.status) ||
+          response.status < 100 ||
+          response.status > 599 ||
+          !(response.body instanceof Uint8Array) ||
+          response.body.length > descriptor.max_response
+        )
+          throw new Error("Invalid sync server response.");
+        const replyHeader = new Uint8Array([...u16le(response.status), ...u32le(response.body.length)]);
+        await connection.write(replyHeader, undefined, undefined, undefined, signal);
+        await readAck(connection, 5000, "USB sync response", undefined, undefined, signal);
+        for (let at = 0; at < response.body.length; at += 256) {
+          await connection.write(response.body.slice(at, at + 256), undefined, undefined, undefined, signal);
+          await readAck(connection, 5000, "USB sync response chunk", undefined, undefined, signal);
+        }
+        await connection.write(
+          new Uint8Array(u32le(crc32(new Uint8Array([...replyHeader, ...response.body])))),
+          undefined,
+          undefined,
+          undefined,
+          signal
+        );
+        relaying = false;
+      }
+      const size = Number(header.slice(5));
+      if (!Number.isInteger(size) || size < 2 || size > 12288) throw new Error("Invalid USB sync response size.");
+      const bytes = new Uint8Array(size);
+      const deadline = Date.now() + 10000;
+      for (let i = 0; i < size; i++) bytes[i] = await connection.readByte(Math.max(1, deadline - Date.now()), signal);
+      const checksum = new Uint8Array(4);
+      for (let i = 0; i < 4; i++) checksum[i] = await connection.readByte(Math.max(1, deadline - Date.now()), signal);
+      const expected = new DataView(checksum.buffer).getUint32(0, true);
+      if (crc32(bytes) !== expected)
+        throw new Error("USB sync response was incomplete. Please reconnect and try again.");
+      const response = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+      if (!response || typeof response !== "object" || Array.isArray(response))
+        throw new Error("Invalid USB sync response.");
+      if (response.error) {
+        const messages: Record<string, string> = {
+          no_open_book: "Open an EPUB on your reader, or choose One book or All books in Inky.",
+          checkpoint_failed: "The reader could not save its current page. Check its SD card and try again.",
+          sync_requires_home: "Return to Home on your reader and try again.",
+          invalid_book: "The reader rejected the book path. Check that the book is still on the SD card.",
+          invalid_cursor: "The reader’s book scan expired. Start sync again.",
+          book_scan_failed: "The reader could not finish scanning books. Check the SD card and try again.",
+          document_id_failed: "The reader could not identify this book. Check that the file opens on your reader.",
+          device_id_failed: "The reader could not identify itself. Reconnect the reader and try again.",
+          invalid_remote_progress: "The reader rejected the position from the sync server.",
+          no_saved_progress: "This book has no saved reading position.",
+          invalid_saved_progress: "Open this book on your reader and save a reading position first.",
+          position_mapping_failed:
+            "The reading position could not be matched to this EPUB. Try optimizing the book again.",
+          reader_changed: "The reader or its saved position changed. Sync this book again.",
+          book_load_failed: "The reader could not open this EPUB.",
+          save_failed: "The reader could not save the position. Check its SD card and try again.",
+          low_memory: "The reader is low on memory. Restart it and try again."
+        };
+        const code = String(response.error);
+        const message = Object.hasOwn(messages, code) ? messages[code] : null;
+        const detail = /^[a-z0-9_]{1,64}$/.test(code) ? ` (${code})` : "";
+        throw new Error(message || `The reader could not complete this sync step${detail}.`);
+      }
+      return response as T;
+    } catch (error) {
+      if (relaying) {
+        // Zero status releases a blocked relay on Stop, bad framing or a network
+        // failure. Its CRC-protected reply can never acknowledge an upload.
+        const stopped = new Uint8Array(6);
+        await connection.write(new Uint8Array([...stopped, ...u32le(crc32(stopped))])).catch(() => {});
+      }
+      await closeSerialConnection(connection);
       throw error;
     }
   });
@@ -640,6 +802,7 @@ async function readUntil(
     const line = await connection.readLine(remaining, signal);
     if (!line || isSerialLog(line)) continue;
     if (predicate(line)) return line;
+    if (line.startsWith("ERR:")) throw new Error(`Device: ${line.slice(4)}. Leave the reader on Home and try again.`);
   }
 }
 

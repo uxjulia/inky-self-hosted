@@ -56,7 +56,7 @@ async function check({
           const length = bytes[5] | (bytes[6] << 8);
           const filename = new TextDecoder().decode(bytes.slice(7, 7 + length));
           if (command === "K") return reply("OK\n");
-          if (command === "A") return reply((header ? "DIR:/.crosspoint/languages\n" : "") + listing);
+          if (command === "A") return reply((header ? "DIR:/.crossink/languages\n" : "") + listing);
           assert.equal(command, "W");
           writes.push(filename);
           size = new DataView(bytes.buffer, bytes.byteOffset + 7 + length, 4).getUint32(0, true);
@@ -77,7 +77,7 @@ async function check({
   const upload = module.sendBlobToSerialDevice(
     new Blob(['_language_code: "ES"\n']),
     "es.yaml",
-    "/.crosspoint/languages",
+    "/.crossink/languages",
     undefined,
     undefined,
     undefined,
@@ -96,7 +96,7 @@ async function check({
     } else {
       const result = await upload;
       assert.equal(result.filename, "es.yaml");
-      assert.deepEqual(writes, ["/sdcard/.crosspoint/languages/es.yaml"]);
+      assert.deepEqual(writes, ["/sdcard/.crossink/languages/es.yaml"]);
     }
     assert.deepEqual(prompts, expectedPrompt ? [expectedPrompt] : []);
     assert.equal(commands.includes("A"), confirm, "existing callers keep their original behavior");

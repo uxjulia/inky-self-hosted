@@ -30,3 +30,5 @@ export class BrowserFirmwareFlasher {
 export const S3_PARTITION_TABLE: Partition[];
 export function fetchS3Bootloader(): Promise<Uint8Array>;
 export function fetchBootApp0(): Promise<Uint8Array>;
+
+export function md5(input: Uint8Array): Uint8Array;

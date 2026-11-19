@@ -129,7 +129,7 @@ def prepare_ui_font(source: Path, output_dir: Path) -> dict:
     }
     instructions = (
         f"Prepare UI Fallback Font: {folder}\n\n"
-        "Copy the font's family folder into /.crosspoint/languages/fonts/ on the SD card.\n"
+        "Copy the font's family folder into /.crossink/languages/fonts/ on the SD card.\n"
         "Font files directly in fonts are ignored. Keep one regular file per family folder;\n"
         "move any previous regular file out of that folder before installing this copy.\n"
         "Eject the SD card or exit USB Drive, then select the folder under\n"

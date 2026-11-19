@@ -17,9 +17,11 @@
     "format:check": "prettier --check \"**/*.{cjs,css,html,js,json,jsx,md,mjs,ts,tsx,yaml,yml}\"",
     "build": "npm run build --prefix frontend && backend/.venv/bin/python -m compileall backend/app",
     "test:languages": "node scripts/test-language-editor.mjs",
+    "test:api-errors": "node scripts/test-api-errors.mjs",
     "test:assets": "node scripts/test-asset-downloads.mjs && backend/.venv/bin/python -m unittest discover -s backend/tests -p test_crossink_assets.py",
     "test:assets:ui": "node scripts/test-asset-downloads-ui.cjs",
-    "test:serial": "node scripts/test-serial-transfer.mjs"
+    "test:serial": "node scripts/test-serial-transfer.mjs",
+    "test:sync": "node scripts/test-progress-sync.mjs"
   },
   "devDependencies": {
     "prettier": "^3.9.0"
