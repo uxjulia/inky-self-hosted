@@ -137,6 +137,8 @@ export function ProgressSyncPanel() {
       </p>
       <p>
         Connect by USB with an EPUB open to sync it. Return to <strong>Home</strong> to choose other books.
+        <br />
+        <small>Requires CrossInk 2.0.0 or later on your reader.</small>
       </p>
       <div className="sync-actions">
         <label>
