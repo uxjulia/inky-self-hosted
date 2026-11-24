@@ -224,7 +224,7 @@ const port = {
                     has_saved: false,
                     local_unavailable: true
                   }
-                : { ...local };
+                : { ...local, ...scenario.localProgress };
             if (scenario.unread) assert(request.allow_recovery);
             if (scenario.localChanged && scenario.exports > 1) result.revision++;
           } else if (request.op === "settle") {
@@ -301,9 +301,10 @@ globalThis.fetch = async (url, options) => {
   if (scenario.missing) return Response.json({});
   if (scenario.missing404) return new Response("{}", { status: 404 });
   if (scenario.malformed) return Response.json({ message: "not a position" });
-  const remote = scenario.same ? local : { ...remoteDefault };
+  const remote = scenario.same ? local : { ...remoteDefault, ...scenario.remoteProgress };
   if (scenario.longRemote) remote.progress = "/body/DocFragment[1]/body/" + "section[1]/".repeat(300) + "p[2]/text().4";
   if (scenario.remoteChanged && scenario.gets > 1) remote.timestamp++;
+  if (scenario.gets > 1) Object.assign(remote, scenario.latestRemoteProgress);
   return Response.json(remote);
 };
 try {
@@ -402,6 +403,34 @@ try {
   runResult = await run({ choice: "server" });
   assert.equal(runResult.result.downloaded, 1);
   assert.equal(commands.at(-1).op, "apply");
+  assert.equal(commands.at(-1).progress, remoteDefault.progress);
+  assert.equal(scenario.puts, 0);
+  for (const progress of [undefined, null, "", "1", "bookorbit:1000000"]) {
+    runResult = await run({ remoteProgress: { progress, percentage: 1 }, choice: "server" });
+    assert.equal(runResult.result.downloaded, 1);
+    assert.deepEqual(runResult.result.failed, []);
+    const compare = commands.find((request) => request.op === "compare");
+    const apply = commands.at(-1);
+    assert.equal(compare.progress, "");
+    assert.equal(compare.percentage, 1);
+    assert.equal(compare.same_locator, false);
+    assert.equal(apply.op, "apply");
+    assert.equal(apply.progress, "");
+    assert.equal(apply.percentage, 1);
+  }
+  runResult = await run({
+    localProgress: { percentage: 1 },
+    remoteProgress: { progress: "bookorbit:600000" },
+    decision: "reader"
+  });
+  assert.equal(runResult.result.uploaded, 1);
+  assert.equal(scenario.putBody.percentage, 1);
+  assert.equal(scenario.putBody.progress, local.progress);
+  runResult = await run({
+    remoteProgress: { progress: "bookorbit:600000" },
+    latestRemoteProgress: { progress: "jellyfin:600000" }
+  });
+  assert.match(runResult.result.failed[0], /server position changed/);
   assert.equal(scenario.puts, 0);
   runResult = await run({ choice: "skip" });
   assert.equal(scenario.puts, 0);
@@ -413,8 +442,14 @@ try {
   assert.equal(runResult.result.uploaded, 1);
   assert.equal(runResult.choices, 0);
   runResult = await run({ malformed: true });
-  assert.equal(runResult.result.failed.length, 1);
+  assert.match(runResult.result.failed[0], /The sync server returned an invalid reading position/);
   assert.equal(scenario.puts, 0);
+  runResult = await run({ remoteProgress: { progress: "bookorbit:1000000", percentage: 100 } });
+  assert.match(runResult.result.failed[0], /The sync server returned an invalid reading position/);
+  assert.equal(scenario.puts, 0);
+  runResult = await run({ localProgress: { progress: "bookorbit:1000000" } });
+  assert.match(runResult.result.failed[0], /The reader returned an invalid reading position/);
+  assert.equal(scenario.gets, 0);
   runResult = await run({ same: true });
   assert.equal(runResult.result.unchanged, 1);
   assert.equal(scenario.puts, 0);

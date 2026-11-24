@@ -63,25 +63,25 @@ function remoteSnapshot(progress: ReadingProgress | null) {
     : "missing";
 }
 
-function validateProgress(value: unknown): ReadingProgress {
+function validateProgress(value: unknown, source: "reader" | "sync server"): ReadingProgress {
   const progress = value as ReadingProgress;
   if (
     !progress ||
     typeof progress.progress !== "string" ||
-    (progress.progress !== "" && !progress.progress.startsWith("/")) ||
+    (source === "reader" && progress.progress !== "" && !progress.progress.startsWith("/")) ||
     new TextEncoder().encode(progress.progress).length > 4096 ||
     typeof progress.percentage !== "number" ||
     !Number.isFinite(progress.percentage) ||
     progress.percentage < 0 ||
     progress.percentage > 1
   ) {
-    throw new Error("The sync server returned an invalid reading position.");
+    throw new Error(`The ${source} returned an invalid reading position.`);
   }
   return progress;
 }
 
 function validateReader(value: ReaderBook): ReaderBook {
-  if (!("local_unavailable" in value)) validateProgress(value);
+  if (!("local_unavailable" in value)) validateProgress(value, "reader");
   if (
     !/^[a-f0-9]{32}$/.test(value.document) ||
     typeof value.device_id !== "string" ||
@@ -198,7 +198,7 @@ class ProgressSyncClient {
     // CrossPoint Sync and stock KOSync use HTTP 200 {} for an unsynced book.
     if (result === null || Object.keys(result as object).length === 0) return null;
     const position = result as ReadingProgress;
-    const progress = validateProgress({ ...position, progress: position.progress ?? "" });
+    const progress = validateProgress({ ...position, progress: position.progress ?? "" }, "sync server");
     if (progress.position) {
       const { pctQ, spine, page, pages, para, xpath } = progress.position;
       const valid =
@@ -361,6 +361,9 @@ export async function syncReadingProgress(
         if (reader.deviceId !== book.device_id) throw new Error("The connected reader changed. Start sync again.");
         const remote = await client.get(book.document);
         if (!local && !remote) continue;
+        // Keep the raw server value for the stale-position check. The reader
+        // uses the percentage when the server has no EPUB locator it can read.
+        const remoteLocator = remote?.progress.startsWith("/") ? remote.progress : "";
         const snapshot = {
           path,
           document: book.document,
@@ -376,11 +379,11 @@ export async function syncReadingProgress(
             {
               op: "compare",
               ...snapshot,
-              progress: remote.progress,
+              progress: remoteLocator,
               percentage: remote.percentage,
               position: remote.position,
               local_percentage: local?.percentage,
-              same_locator: local?.progress === remote.progress
+              same_locator: remoteLocator !== "" && local?.progress === remoteLocator
             },
             signal
           );
@@ -423,7 +426,7 @@ export async function syncReadingProgress(
             {
               op: "apply",
               ...snapshot,
-              progress: remote.progress,
+              progress: remoteLocator,
               percentage: remote.percentage,
               position: remote.position
             },
