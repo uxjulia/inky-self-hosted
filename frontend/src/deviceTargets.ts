@@ -10,6 +10,7 @@ export type DeviceTargetDefinition = {
   id: DeviceTarget;
   label: string;
   profile: OptimizationProfile;
+  supportsEmbeddedFonts: boolean;
 };
 
 const PROFILE_480_X_800: OptimizationProfile = {
@@ -31,20 +32,33 @@ const PROFILE_552_X_768: OptimizationProfile = {
 };
 
 export const DEVICE_TARGETS: Record<DeviceTarget, DeviceTargetDefinition> = {
-  x4: { id: "x4", label: "Xteink X4 / X4 Pro", profile: PROFILE_480_X_800 },
-  x3: { id: "x3", label: "Xteink X3", profile: PROFILE_528_X_792 },
-  sticky: { id: "sticky", label: "Seeed Studio Sticky", profile: PROFILE_480_X_800 },
-  picco: { id: "picco", label: "BOOX Picco", profile: PROFILE_480_X_800 },
-  eego_a4: { id: "eego_a4", label: "EEGO A4", profile: PROFILE_552_X_768 }
+  x4: { id: "x4", label: "Xteink X4", profile: PROFILE_480_X_800, supportsEmbeddedFonts: false },
+  x3: { id: "x3", label: "Xteink X3", profile: PROFILE_528_X_792, supportsEmbeddedFonts: false },
+  "x4-pro": { id: "x4-pro", label: "Xteink X4 Pro", profile: PROFILE_480_X_800, supportsEmbeddedFonts: true },
+  "x4-classic": {
+    id: "x4-classic",
+    label: "Xteink X4 Classic",
+    profile: PROFILE_480_X_800,
+    supportsEmbeddedFonts: true
+  },
+  sticky: { id: "sticky", label: "Seeed Studio Sticky", profile: PROFILE_480_X_800, supportsEmbeddedFonts: true },
+  picco: { id: "picco", label: "BOOX Picco", profile: PROFILE_480_X_800, supportsEmbeddedFonts: true },
+  eego_a4: { id: "eego_a4", label: "EEGO A4", profile: PROFILE_552_X_768, supportsEmbeddedFonts: true }
 };
 
 export const DEVICE_TARGET_OPTIONS = [
   DEVICE_TARGETS.x4,
   DEVICE_TARGETS.x3,
+  DEVICE_TARGETS["x4-pro"],
+  DEVICE_TARGETS["x4-classic"],
   DEVICE_TARGETS.sticky,
   DEVICE_TARGETS.picco,
   DEVICE_TARGETS.eego_a4
 ];
+
+export function isDeviceTarget(value: unknown): value is DeviceTarget {
+  return typeof value === "string" && Object.hasOwn(DEVICE_TARGETS, value);
+}
 
 export function deviceTargetDefinition(device: DeviceTarget) {
   return DEVICE_TARGETS[device];

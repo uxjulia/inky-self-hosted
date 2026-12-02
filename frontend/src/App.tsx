@@ -5,7 +5,8 @@ import { optimizeEpubInBrowser } from "./browserEpubOptimizer";
 import { createClientId } from "./clientId";
 import { apiErrorMessage } from "./apiErrors";
 import { probeStandaloneDevice, sendBlobToDevice } from "./deviceTransfer";
-import { deviceTargetDefinition } from "./deviceTargets";
+import { deviceTargetDefinition, isDeviceTarget } from "./deviceTargets";
+import { readRemoveFontsPreference, resolveRemoveFonts, type OptimizerPreferences } from "./optimizerFontPreference";
 import { HelpPage } from "./HelpPage";
 import {
   isSerialTransferCanceled,
@@ -153,7 +154,11 @@ export default function App() {
   const [destinationPath, setDestinationPath] = useState("/");
   const [device, setDevice] = useState<DeviceTarget>(() => getInitialDevice());
   const [transferMode, setTransferMode] = useState<TransferMode>(() => getInitialTransferMode());
-  const [optimizerSettings, setOptimizerSettings] = useState<OptimizerSettings>(() => getInitialOptimizerSettings());
+  const [optimizerPreferences, setOptimizerPreferences] = useState<OptimizerPreferences>(getInitialOptimizerPreferences);
+  const optimizerSettings: OptimizerSettings = {
+    ...optimizerPreferences,
+    remove_fonts: resolveRemoveFonts(device, optimizerPreferences.remove_fonts)
+  };
   const [qualityDraft, setQualityDraft] = useState(() => String(optimizerSettings.quality));
   const [contrastFactorDraft, setContrastFactorDraft] = useState(() => String(optimizerSettings.contrast_factor));
   const [referencePageCharactersDraft, setReferencePageCharactersDraft] = useState(() =>
@@ -345,8 +350,11 @@ export default function App() {
   }, [theme]);
 
   useEffect(() => {
-    window.localStorage.setItem(optimizerSettingsStorageKey, JSON.stringify(optimizerSettings));
-  }, [optimizerSettings]);
+    window.localStorage.setItem(
+      optimizerSettingsStorageKey,
+      JSON.stringify({ ...optimizerPreferences, font_preference_version: 1 })
+    );
+  }, [optimizerPreferences]);
 
   useEffect(() => {
     window.localStorage.setItem(deviceStorageKey, device);
@@ -800,7 +808,7 @@ export default function App() {
   }
 
   function updateOptimizerSetting<K extends keyof OptimizerSettings>(key: K, value: OptimizerSettings[K]) {
-    setOptimizerSettings((current) => ({ ...current, [key]: value }));
+    setOptimizerPreferences((current) => ({ ...current, [key]: value }));
   }
 
   function updateQualityFromSlider(value: string) {
@@ -875,14 +883,14 @@ export default function App() {
   }
 
   function resetOptimizerSettings() {
-    setOptimizerSettings(defaultOptimizerSettings);
+    setOptimizerPreferences({ ...defaultOptimizerSettings, remove_fonts: null });
     setQualityDraft(String(defaultOptimizerSettings.quality));
     setContrastFactorDraft(String(defaultOptimizerSettings.contrast_factor));
     setReferencePageCharactersDraft(String(defaultOptimizerSettings.characters_per_reference_page));
   }
 
   function resetFilenameRenderFields() {
-    setOptimizerSettings((current) => ({
+    setOptimizerPreferences((current) => ({
       ...current,
       filename_render_first: defaultOptimizerSettings.filename_render_first,
       filename_render_second: defaultOptimizerSettings.filename_render_second
@@ -890,7 +898,7 @@ export default function App() {
   }
 
   function swapFilenameRenderFields() {
-    setOptimizerSettings((current) => ({
+    setOptimizerPreferences((current) => ({
       ...current,
       filename_render_first: current.filename_render_second,
       filename_render_second: current.filename_render_first
@@ -1570,8 +1578,8 @@ export default function App() {
               method: "POST",
               body: JSON.stringify({ device_url: resolvedDeviceUrl })
             });
-      if (transferMode === "usb" && status.device_id === "x4-pro") {
-        setDevice("x4");
+      if (transferMode === "usb" && (status.device_id === "x4-pro" || status.device_id === "x4-classic")) {
+        setDevice(status.device_id);
       }
       setDeviceStatus(
         `Successfully connected to: ${status.device || "Device"} at ${transferMode === "usb" ? "USB" : status.ip || resolvedDeviceUrl}`
@@ -2058,9 +2066,7 @@ function getInitialTheme(): Theme {
 
 function getInitialDevice(): DeviceTarget {
   const stored = window.localStorage.getItem(deviceStorageKey);
-  return stored === "x3" || stored === "x4" || stored === "sticky" || stored === "picco" || stored === "eego_a4"
-    ? stored
-    : "x4";
+  return isDeviceTarget(stored) ? stored : "x4";
 }
 
 function getInitialTransferMode(): TransferMode {
@@ -2095,13 +2101,13 @@ function getInitialAppTab(): AppTab {
   return "epub";
 }
 
-function getInitialOptimizerSettings(): OptimizerSettings {
+function getInitialOptimizerPreferences(): OptimizerPreferences {
   const stored = window.localStorage.getItem(optimizerSettingsStorageKey);
-  if (!stored) return defaultOptimizerSettings;
   try {
-    return normalizeOptimizerSettings(JSON.parse(stored));
+    const data: unknown = stored ? JSON.parse(stored) : null;
+    return { ...normalizeOptimizerSettings(data), remove_fonts: readRemoveFontsPreference(data) };
   } catch {
-    return defaultOptimizerSettings;
+    return { ...defaultOptimizerSettings, remove_fonts: null };
   }
 }
 
