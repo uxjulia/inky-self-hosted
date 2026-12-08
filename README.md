@@ -170,7 +170,9 @@ Install language YAML files in `/.crossink/languages/` and hyphenation packs in 
 
 Copy prepared UI fallback font folders into `/.crossink/languages/fonts/` and select the family under **Settings → System → Device → UI Fallback Font**.
 
-Use **More tools → Language Tools** to edit an existing translation or create a custom language from the English template. Set `VITE_INKY_LANGUAGE_TEMPLATE_URL` at build time to use a custom template bundle.
+Use **More tools → Language Tools** to edit an existing translation or create a custom language from the English template. Self-hosted Inky loads the template and matching translations from the latest stable CrossInk release by default. **Load latest RC template** appears only when a newer public release candidate includes a language bundle. Standalone mode uses the public CrossInk template catalog. Inky asks before replacing a draft. Loading a template leaves the reader’s firmware unchanged.
+
+To use a custom template, set `VITE_INKY_LANGUAGE_TEMPLATE_URL` at build time to the public JSON URL and host the matching `translations/<sha256>.yaml` files relative to it. If loading fails, retry or choose **Load template file**.
 
 Use **More tools → Dictionary Tools** to prepare a downloaded dictionary before installing it: upload the archive, download the prepared ZIP, and unzip its folder into `/.dictionaries` or `/dictionaries` on the device SD card.
 

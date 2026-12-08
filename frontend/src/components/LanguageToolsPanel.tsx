@@ -20,6 +20,7 @@ import {
   bytes,
   cacheBytes,
   createEnglishLanguage,
+  CUSTOM_TEMPLATE_URL,
   EMPTY_LANGUAGE,
   entryIssues,
   exportLanguage,
@@ -119,6 +120,7 @@ export function LanguageToolsPanel({
   const [dragOver, setDragOver] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [rcAvailable, setRcAvailable] = useState(false);
   const [loading, setLoading] = useState(!retainedDraft.template);
   const [loadingLanguage, setLoadingLanguage] = useState(false);
   const [requestedCode, setRequestedCode] = useState("");
@@ -275,6 +277,15 @@ export function LanguageToolsPanel({
       setNotice("You have changes that haven't been saved yet. Opening another language discards them.");
     } else applyLanguage(next, nextSource);
   }
+  async function checkReleaseCandidate(signal: AbortSignal) {
+    try {
+      const response = await apiFetch("/api/languages/releases", { signal, cache: "no-store" });
+      const result = (await response.json()) as { rcAvailable?: boolean };
+      if (!signal.aborted) setRcAvailable(result.rcAvailable === true);
+    } catch {
+      if (!signal.aborted) setRcAvailable(false);
+    }
+  }
   async function loadLive(releaseCandidate = false) {
     cancelTemplate();
     cancelLanguage();
@@ -282,7 +293,9 @@ export function LanguageToolsPanel({
     const translationEpoch = languageEpoch.current;
     const controller = new AbortController();
     request.current = controller;
-    const timer = releaseCandidate ? setTimeout(() => controller.abort(), 60000) : undefined;
+    const useReleaseBundle = canFetchReleaseCandidate && (releaseCandidate || !CUSTOM_TEMPLATE_URL);
+    const timer = useReleaseBundle ? setTimeout(() => controller.abort(), 60000) : undefined;
+    if (!releaseCandidate && canFetchReleaseCandidate) void checkReleaseCandidate(controller.signal);
     setLoading(true);
     setError("");
     setPending(null);
@@ -290,8 +303,11 @@ export function LanguageToolsPanel({
       let next: Template;
       let nextSource = TEMPLATE_URL;
       let translations: Record<string, string> | null = null;
-      if (releaseCandidate) {
-        const response = await apiFetch("/api/languages/release-candidate", { signal: controller.signal });
+      if (useReleaseBundle) {
+        const response = await apiFetch(
+          releaseCandidate ? "/api/languages/release-candidate" : "/api/languages/latest",
+          { signal: controller.signal, cache: "no-store" }
+        );
         const bundle = (await response.json()) as {
           source: string;
           template: string;
@@ -304,15 +320,10 @@ export function LanguageToolsPanel({
       if (!controller.signal.aborted && epoch === templateEpoch.current && translationEpoch === languageEpoch.current)
         offer(next, nextSource, false, translations);
     } catch (cause) {
-      // The default template may not be published yet. Show the empty state on first load.
-      if (
-        epoch === templateEpoch.current &&
-        translationEpoch === languageEpoch.current &&
-        (releaseCandidate || templateRef.current)
-      ) {
+      if (epoch === templateEpoch.current && translationEpoch === languageEpoch.current) {
         setError(
           controller.signal.aborted
-            ? "RC template request stopped or timed out. Try again."
+            ? "Template request stopped or timed out. Try again."
             : cause instanceof Error
               ? cause.message
               : String(cause)
@@ -324,8 +335,11 @@ export function LanguageToolsPanel({
     }
   }
   useEffect(() => {
+    const availability = new AbortController();
     if (!retainedDraft.template) void loadLive();
+    else if (canFetchReleaseCandidate) void checkReleaseCandidate(availability.signal);
     return () => {
+      availability.abort();
       request.current?.abort();
       templateEpoch.current++;
       languageRequest.current?.abort();
@@ -400,7 +414,7 @@ export function LanguageToolsPanel({
       if (releaseTranslations) {
         const text = releaseTranslations[registered.translation.filename];
         if (typeof text !== "string")
-          throw new Error("This RC bundle is missing the selected translation. Reload the RC template.");
+          throw new Error("This release bundle is missing the selected translation. Reload the template.");
         loaded = await parseExistingLanguage(text, pinnedTemplate, code);
       } else if (import.meta.env.DEV) {
         if (fixtureSource) {
@@ -584,16 +598,17 @@ export function LanguageToolsPanel({
           <RefreshCw size={15} className={loading ? "spin" : undefined} />
           {loading ? "Loading template…" : template ? "Reload latest template" : "Try latest template"}
         </button>
-        <button
-          type="button"
-          className={!template && canFetchReleaseCandidate ? "primary" : undefined}
-          onClick={() => void loadLive(true)}
-          disabled={busy || !canFetchReleaseCandidate}
-          title={canFetchReleaseCandidate ? undefined : "RC downloads need a connected Inky server."}
-        >
-          <Download size={15} />
-          Load latest RC template
-        </button>
+        {rcAvailable && (
+          <button
+            type="button"
+            className={!template ? "primary" : undefined}
+            onClick={() => void loadLive(true)}
+            disabled={busy}
+          >
+            <Download size={15} />
+            Load latest RC template
+          </button>
+        )}
         <button type="button" onClick={() => templateInput.current?.click()} disabled={busy}>
           <Upload size={15} />
           Load template file
@@ -604,9 +619,6 @@ export function LanguageToolsPanel({
           </button>
         )}
       </div>
-      {!canFetchReleaseCandidate && (
-        <p className="language-hint">RC downloads need a connected Inky server.</p>
-      )}
     </>
   );
   const fieldError = (field: keyof typeof fieldIssues) =>
@@ -705,7 +717,7 @@ export function LanguageToolsPanel({
           <h3>Choose a language template</h3>
           <p>
             The latest template isn't available right now.{" "}
-            {canFetchReleaseCandidate
+            {rcAvailable
               ? "Load a release candidate or choose a template file to get started."
               : "Choose a template file from a firmware release to get started."}
           </p>

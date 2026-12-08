@@ -1,6 +1,7 @@
 // CrossInk flat YAML v1. Keep this parser/validator aligned with the published contract.
+export const CUSTOM_TEMPLATE_URL = import.meta.env?.VITE_INKY_LANGUAGE_TEMPLATE_URL?.trim();
 export const TEMPLATE_URL =
-  import.meta.env?.VITE_INKY_LANGUAGE_TEMPLATE_URL?.trim() ||
+  CUSTOM_TEMPLATE_URL ||
   "https://raw.githubusercontent.com/uxjulia/CrossInk/main/docs/languages/template/language-template.json";
 export const MAX_BUNDLE_BYTES = 1024 * 1024;
 export type Entry = { key: string; english: string; formatted: boolean; signature: number[] | null; active: boolean };
