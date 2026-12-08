@@ -1,15 +1,51 @@
 import sys
 import unittest
+from lxml import etree
 from pathlib import Path
 
 
 PIPELINE_DIR = Path(__file__).resolve().parents[1] / 'app' / 'optimizer' / 'epubkit_pipeline'
 sys.path.insert(0, str(PIPELINE_DIR))
 
-from html_cleaner import remove_oceanofpdf_containers, strip_unnecessary_attributes  # noqa: E402
+from html_cleaner import repair_html, remove_oceanofpdf_containers, strip_unnecessary_attributes  # noqa: E402
 
 
 class HtmlCleanerTests(unittest.TestCase):
+    def test_repair_html_round_trips_common_markup_to_strict_xhtml(self):
+        source = (
+            '<?xml version="1.0" encoding="windows-1252"?>'
+            '<html xmlns:epub="http://www.idpf.org/2007/ops"><head><title/>'
+            '<style><![CDATA[p > span { color: black; }]]></style></head>'
+            '<body><p id="first">Café & thé<br><img src="pic.png">'
+            '<p epub:type="footnote" id="note"><![CDATA[Literal <text> & more.]]></p>'
+            '<pre>\nOne\n  Two</pre></body></html>'
+        ).encode('cp1252')
+        result = repair_html(source)
+        self.assertIn(b"utf-8", result.splitlines()[0])
+        root = etree.fromstring(result)
+        ns = '{http://www.w3.org/1999/xhtml}'
+        self.assertEqual(root.tag, ns + 'html')
+        self.assertEqual(root.find('.//' + ns + 'p').text, 'Café & thé')
+        self.assertEqual(root.find('.//' + ns + 'img').get('src'), 'pic.png')
+        self.assertIsNotNone(root.find('.//' + ns + 'br'))
+        self.assertEqual(root.find('.//' + ns + 'style').text, 'p > span { color: black; }')
+        note = root.xpath('//*[@id="note"]')[0]
+        self.assertEqual(note.text, 'Literal <text> & more.')
+        self.assertEqual(note.get('{http://www.idpf.org/2007/ops}type'), 'footnote')
+        self.assertEqual(root.find('.//' + ns + 'pre').text, '\nOne\n  Two')
+
+    def test_repair_leaves_valid_and_unsafe_chapters_unchanged(self):
+        for chapter in [
+            b'<html><body><pre>  Keep whitespace &amp; text.</pre></body></html>',
+            b'<html><body><p>Keep this</p><!-- open comment <p>Text</p>',
+            b'<html><head><title>Unclosed<body><p>A & B</p></body></html>',
+            b'<html><body><script src="test.js"/><p>A & B</p></body></html>',
+            b'<html><body><svg/><p>A & B</p></body></html>',
+            b'<html><body><p attr:name="1">A & B</p></body></html>',
+        ]:
+            with self.subTest(chapter=chapter):
+                self.assertEqual(repair_html(chapter), chapter)
+
     def test_removes_outermost_oceanofpdf_wrapper(self):
         xhtml = (
             '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Chapter text</p>'

@@ -1,6 +1,7 @@
 import JSZip from "jszip";
 import type { DeviceTarget } from "./appTypes";
 import { deviceTargetDefinition } from "./deviceTargets";
+import { decodeChapter, hasXmlParserError, repairMalformedXhtml, serializeRepairedXhtml } from "./epubXhtmlRepair";
 
 export type BrowserOptimizerSettings = {
   use_original_filename: boolean;
@@ -94,6 +95,7 @@ export async function optimizeEpubInBrowser(
   const cssFiles: Record<string, CssFileEntry> = {};
   let opfPath = "";
   let opfText = "";
+  let declinedChapter = false;
 
   for (const [path, entry] of entries) {
     if (!entry.dir && path.toLowerCase().endsWith(".opf")) {
@@ -160,17 +162,7 @@ export async function optimizeEpubInBrowser(
       continue;
     }
 
-    if (xhtmlExtensionPattern.test(path)) {
-      const text = await entry.async("text");
-      const processed = processXhtml(text, path, imageRenameMap, settings);
-      xhtmlFiles[path] = processed;
-      out.file(path, processed, {
-        compression: "DEFLATE",
-        compressionOptions: { level: 8 },
-        createFolders: false
-      });
-      continue;
-    }
+    if (xhtmlExtensionPattern.test(path)) continue;
 
     if (lower.endsWith(".ncx")) {
       linkedTextFiles[path] = await entry.async("text");
@@ -186,6 +178,22 @@ export async function optimizeEpubInBrowser(
 
   if (!opfPath || !opfText) {
     throw new Error("Could not find the EPUB package document.");
+  }
+
+  // A chapter can precede its images in the ZIP. Use the final rename map,
+  // after failed conversions have removed their planned renames.
+  for (const [path, entry] of entries) {
+    if (!entry.dir && xhtmlExtensionPattern.test(path)) {
+      const text = decodeChapter(await entry.async("uint8array"));
+      const chapter = processXhtml(text, path, imageRenameMap, settings);
+      if (chapter === null) {
+        declinedChapter = true;
+        // A declined repair must not recode or otherwise rewrite the original.
+        out.file(path, await entry.async("uint8array"), { createFolders: false });
+      } else {
+        xhtmlFiles[path] = chapter;
+      }
+    }
   }
 
   progress?.(72, "Updating EPUB metadata");
@@ -215,7 +223,7 @@ export async function optimizeEpubInBrowser(
   updatedOpf = addSplitSectionsToOpf(updatedOpf, opfPath, splitResult.splitSections);
   let remainingCssFiles = cssFiles;
   let cssWasTreeShaken = false;
-  if (settings.remove_css) {
+  if (settings.remove_css && !declinedChapter) {
     const cssResult = treeShakeCssFiles(cssFiles, xhtmlFiles, updatedOpf, opfPath);
     remainingCssFiles = cssResult.cssFiles;
     updatedOpf = cssResult.opfText;
@@ -416,10 +424,10 @@ function processXhtml(
   settings: BrowserOptimizerSettings
 ) {
   const parser = new DOMParser();
-  const doc = parser.parseFromString(text, "application/xhtml+xml");
-  if (doc.getElementsByTagName("parsererror").length > 0) {
-    return settings.text_cleanup ? cleanTextContent(text) : text;
-  }
+  let doc = parser.parseFromString(text, "application/xhtml+xml");
+  const repaired = hasXmlParserError(doc) ? repairMalformedXhtml(text, parser) : null;
+  if (repaired !== null) doc = parser.parseFromString(repaired, "application/xhtml+xml");
+  if (hasXmlParserError(doc)) return null;
 
   for (const element of Array.from(doc.querySelectorAll("[src], [href], image"))) {
     rewriteReference(element, "src", path, imageRenameMap);
@@ -429,7 +437,7 @@ function processXhtml(
 
   removeOceanOfPdfContainers(doc);
 
-  const serialized = new XMLSerializer().serializeToString(doc);
+  const serialized = serializeRepairedXhtml(doc, text);
   return settings.text_cleanup ? cleanTextContent(serialized) : serialized;
 }
 
@@ -478,10 +486,12 @@ function rewriteReference(element: Element, attr: string, basePath: string, imag
   const value = element.getAttribute(attr);
   if (!value) return;
   const [href, suffix = ""] = value.split(/([?#].*)/, 2);
-  const resolved = resolvePath(basePath, decodeURIComponent(href));
+  const resolved = resolvePath(basePath, safeDecodeURIComponent(href));
   const renamed = imageRenameMap.get(resolved);
   if (!renamed) return;
-  element.setAttribute(attr, relativePath(basePath, renamed) + suffix);
+  if (attr === "xlink:href" && element.hasAttributeNS("http://www.w3.org/1999/xlink", "href")) {
+    element.setAttributeNS("http://www.w3.org/1999/xlink", attr, relativePath(basePath, renamed) + suffix);
+  } else element.setAttribute(attr, relativePath(basePath, renamed) + suffix);
 }
 
 function processOpf(

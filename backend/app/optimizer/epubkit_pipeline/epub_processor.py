@@ -529,6 +529,25 @@ def process_epub(input_path: str, output_path: str,
             work_dir,
             {k: v for k, v in processed_images.items()}
         )
+        # Recover XHTML before rewriting image links, so the rename pass
+        # works on a strict document and preserves namespaced attributes.
+        unrepaired_chapters = {}
+        for xhtml_path in content_files['xhtml']:
+            chapter = Path(xhtml_path)
+            if not chapter.is_file():
+                continue
+            original = chapter.read_bytes()
+            repaired = repair_html(original)
+            if repaired != original:
+                chapter.write_bytes(repaired)
+            else:
+                try:
+                    etree.fromstring(original, etree.XMLParser(resolve_entities=False, no_network=True))
+                except etree.XMLSyntaxError:
+                    unrepaired_chapters[xhtml_path] = original
+
+        # Further cleanup attempts must not truncate an unrecoverable chapter.
+        content_files['xhtml'] = [path for path in content_files['xhtml'] if path not in unrepaired_chapters]
         if rename_map:
             update_opf(opf_path, rename_map)
             for xhtml_path in content_files['xhtml']:
@@ -542,15 +561,13 @@ def process_epub(input_path: str, output_path: str,
         # tells the reader these fallback images are not real chapter content.
         report.empty_spine_items_collapsed = collapse_reader_empty_spine_items(opf_path)
 
-        # Step 11: Repair HTML, remove known download-site inserts, and strip
-        # unnecessary attributes (70%).
-        _progress(70, "Repairing HTML...")
+        # Step 11: Remove known download-site inserts and unnecessary attributes (70%).
+        _progress(70, "Cleaning HTML...")
         for xhtml_path in content_files['xhtml']:
             if os.path.exists(xhtml_path):
                 with open(xhtml_path, 'rb') as f:
                     html_bytes = f.read()
-                repaired = repair_html(html_bytes)
-                repaired, oceanofpdf_removed = remove_oceanofpdf_containers(repaired)
+                repaired, oceanofpdf_removed = remove_oceanofpdf_containers(html_bytes)
                 report.oceanofpdf_containers_removed += oceanofpdf_removed
                 # Strip decorative attributes (data-*, aria-*, etc) for 380KB RAM device
                 repaired, stripped = strip_unnecessary_attributes(repaired)
@@ -559,7 +576,7 @@ def process_epub(input_path: str, output_path: str,
                     f.write(repaired)
 
         # Step 12: Remove unused CSS (74%)
-        if options.remove_unused_css:
+        if options.remove_unused_css and not unrepaired_chapters:
             _progress(76, "Removing unused CSS...")
             css_rules_removed, css_files_removed = _tree_shake_css(content_files, opf_path)
             report.css_rules_removed += css_rules_removed
@@ -679,6 +696,8 @@ def process_epub(input_path: str, output_path: str,
 
         # Step 21: Repackage (95%)
         _progress(95, "Repackaging EPUB...")
+        for path, chapter in unrepaired_chapters.items():
+            Path(path).write_bytes(chapter)
         package_epub(work_dir, output_path)
 
         # Step 22: Generate output filename

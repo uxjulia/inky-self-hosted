@@ -10,6 +10,7 @@ from typing import Optional
 from lxml import etree
 import cssutils
 import logging
+from xml.sax.saxutils import escape
 
 # Suppress cssutils noisy logging
 cssutils.log.setLevel(logging.CRITICAL)
@@ -29,33 +30,81 @@ OCEAN_OF_PDF_URL_RE = re.compile(
 OCEAN_OF_PDF_TEXT_RE = re.compile(r'^oceanofpdf(?:com)?$', re.IGNORECASE)
 
 
+# Like CrossInk's browser repair, do not attempt HTML recovery on markup
+# whose meaning depends on XML-only or special HTML parsing rules.
+_UNSAFE_HTML_RECOVERY = re.compile(
+    rb'<\?(?!xml\s)|<!doctype[^>]*\[|</?(?:script|plaintext|frameset|noscript|select|form|template|svg|math)\b',
+    re.IGNORECASE,
+)
+_UNCLOSED_COMMENT_OR_CDATA = re.compile(rb'<!--(?:(?!\-\->)[\s\S])*\Z|<!\[CDATA\[(?:(?!\]\]>)[\s\S])*\Z')
+_RAW_HTML = re.compile(rb'<(title|textarea|style|xmp|iframe|noembed|noframes)\b[^>]*>', re.IGNORECASE)
+_CDATA = re.compile(r'<!\[CDATA\[(.*?)\]\]>', re.DOTALL)
+_XML_SELF_CLOSING_RAW = re.compile(
+    rb'<(title|textarea|style|xmp|iframe|noembed|noframes)(\s+(?:"[^"]*"|\'[^\']*\'|[^>"\'])*?)?\s*/>',
+    re.IGNORECASE,
+)
+
+
 def repair_html(html_bytes: bytes) -> bytes:
-    """
-    Repair malformed HTML/XHTML using lxml's recovery parser.
-    Returns well-formed XHTML bytes.
-    """
-    # Try parsing as proper XML first
+    """Recover common malformed chapter markup only if it yields strict XHTML."""
     try:
-        tree = etree.fromstring(html_bytes)
-        # Already valid - just re-serialize cleanly
-        return etree.tostring(tree, encoding='unicode', pretty_print=True).encode('utf-8')
+        etree.fromstring(html_bytes, etree.XMLParser(resolve_entities=False, no_network=True))
+        return html_bytes
     except etree.XMLSyntaxError:
         pass
 
-    # Fall back to HTML parser with recovery
-    parser = etree.HTMLParser(recover=True, encoding='utf-8')
+    if _UNSAFE_HTML_RECOVERY.search(html_bytes) or _UNCLOSED_COMMENT_OR_CDATA.search(html_bytes):
+        return html_bytes
+
+    source = _XML_SELF_CLOSING_RAW.sub(lambda m: b'<%s%s></%s>' % (m[1], m[2] or b'', m[1]), html_bytes)
+    for opening in _RAW_HTML.finditer(source):
+        if not re.search(rb'</' + opening[1] + rb'\s*>', source[opening.end():], re.IGNORECASE):
+            return html_bytes
+
+    # lxml's HTML serializer emits bare void elements. Serialize the recovered
+    # DOM in XML mode and keep declared prefixes (e.g. epub:type) intact.
+    declared = re.match(rb'\s*<\?xml\s[^?]*?encoding\s*=\s*(["\'])([^"\']+)\1', source, re.IGNORECASE)
+    encoding = declared[2].decode('ascii', 'ignore') if declared else 'utf-8'
     try:
-        tree = etree.fromstring(html_bytes, parser)
-    except Exception:
-        # Completely broken - return as-is
-        return html_bytes
+        # Decode before recovery so an unknown or lossy legacy encoding cannot
+        # silently replace original chapter text.
+        decoded = source.decode(encoding)
+        decoded = re.sub(r'^\ufeff?\s*<\?xml\s[^?]*\?>', '', decoded, count=1)
+        # HTML recovery does not understand XML CDATA. Shield its literal
+        # text until after parsing, including payloads inside stylesheet tags.
+        marker = 'INKY_CDATA_'
+        while marker in decoded:
+            marker += '_'
+        payloads = []
 
-    if tree is None:
-        return html_bytes
+        def protect_cdata(match):
+            token = f'{marker}{len(payloads)}_END'
+            payloads.append((token, match[1]))
+            return token
 
-    # Re-serialize as XHTML
-    result = etree.tostring(tree, encoding='unicode', pretty_print=True, method='html')
-    return result.encode('utf-8')
+        protected = _CDATA.sub(protect_cdata, decoded)
+        parser = etree.HTMLParser(recover=True, encoding='utf-8', no_network=True)
+        tree = etree.fromstring(protected.encode('utf-8'), parser)
+        if tree is None or tree.tag != 'html':
+            return html_bytes
+        if 'xmlns' not in tree.attrib:
+            tree.set('xmlns', XHTML_NS)
+        result = etree.tostring(tree, encoding='utf-8', method='xml', xml_declaration=bool(declared))
+        if payloads:
+            replacements = {token.encode(): escape(payload).encode('utf-8') for token, payload in payloads}
+            occurrences = []
+            def restore_cdata(match):
+                occurrences.append(match[0])
+                return replacements.get(match[0], match[0])
+            result = re.sub(marker.encode() + rb'\d+_END', restore_cdata, result)
+            if len(occurrences) != len(replacements) or set(occurrences) != set(replacements):
+                return html_bytes
+        checked = etree.fromstring(result, etree.XMLParser(resolve_entities=False, no_network=True))
+        if checked.tag != f'{{{XHTML_NS}}}html':
+            return html_bytes
+        return result
+    except (UnicodeError, LookupError, ValueError, etree.LxmlError):
+        return html_bytes
 
 
 def remove_oceanofpdf_containers(xhtml_bytes: bytes) -> tuple[bytes, int]:
