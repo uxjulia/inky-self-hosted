@@ -110,7 +110,326 @@ INKY_MOUNTED_LIBRARY_DIR=/path/to/books
 
 When using Docker Compose, this is the host path that Docker mounts at `/library`; leave it blank to use `./library`. The Local Library folder is always read-only. Inky can scan and send supported files from it, but cannot rename, replace, or delete the originals.
 
-## Send Files to a Reader
+## Deployment Modes
+
+Inky has three frontend modes:
+
+- `self-hosted`: private backend-backed app. Sources, Local Library, optimizer
+  jobs, and sends use the local FastAPI backend.
+- `public`: public backend-backed app. Visitors can browse backend-seeded
+  sources, but their Local Library stays in their browser and sends use USB
+  only. Pair this with `INKY_PUBLIC_READ_ONLY=1` on the backend.
+- `hosted`: static browser-only app. No backend sources are used; visitors add
+  EPUBs in the browser, optimize locally, and send over USB.
+
+## Hosted Browser Build
+
+Use the `hosted` build for a public static frontend where users add an EPUB,
+optimize it locally in their browser, and send it to a CrossInk device over USB.
+This mode does not use the FastAPI backend, and files are not uploaded to an
+Inky server.
+
+```bash
+npm run build:hosted
+```
+
+Deploy the generated `frontend/dist` folder to any static host. The hosted build:
+
+- Starts in local-file mode and stores selected EPUBs in that browser's local
+  storage until the user removes them.
+- Uses the browser-side EPUB optimizer before USB sends.
+- Uses Web Serial for USB transfer, so users need Chrome or Edge on desktop and
+  the site must be served over HTTPS.
+- Does not include OPDS, WebDAV, RSS/Atom, local folder browsing, or backend
+  article conversion.
+
+The current private self-hosted default remains
+`VITE_INKY_APP_MODE=self-hosted`.
+
+## Deploy On Railway
+
+Railway should use the root `Dockerfile`, which builds the React frontend and
+runs it with the FastAPI backend in one web service. The included `railway.json`
+selects Dockerfile builds and checks `/api/health` after deploy.
+
+The Railway build uses `VITE_INKY_APP_MODE=public` by default. That lets the
+public app read backend-seeded sources while keeping each visitor's Local
+Library in that browser instead of the shared Railway database. The backend
+still needs `INKY_PUBLIC_READ_ONLY=1` so public visitors can read and browse
+seeded sources without writing to the backend.
+
+Public EPUB sends use the server optimizer through a temporary upload. The
+optimized EPUB is streamed back to the browser for USB transfer, and the server
+removes the temporary input/output files after the response. To keep small
+Railway instances responsive, temporary public optimizations run one at a time
+in a worker thread.
+
+Recommended Railway variables for an open public instance:
+
+```bash
+INKY_DATA_DIR=/data
+INKY_DATABASE_URL=sqlite:////data/inky.db
+INKY_PUBLIC_READ_ONLY=1
+VITE_INKY_APP_MODE=public
+VITE_INKY_DICTIONARY_TOOLS=1
+# Mayberry's public card ID goes in both fields.
+INKY_MAYBERRY_USERNAME=234444593
+INKY_MAYBERRY_PASSWORD=234444593
+```
+
+`VITE_` variables are baked into the React frontend during the Docker build. If
+you change one in Railway, redeploy the service so Railway rebuilds the frontend
+bundle.
+
+Attach a Railway volume mounted at `/data` if you want the library database and
+uploaded files to survive redeploys.
+
+EPUB optimization and dictionary preparation share a one-at-a-time child-work
+queue. This keeps Pillow, Cairo, and XML parser allocations out of the
+web-server process and releases their memory as soon as a conversion finishes.
+Set `INKY_OPTIMIZER_TIMEOUT_SECONDS` (60–3600; default 900) to limit an individual
+conversion on a smaller service.
+
+## Deploy On InstaPods
+
+Create a **Python 3.12** pod and connect this repository. Configure these
+commands in the Git deployment form:
+
+```bash
+# Install
+pip install -r requirements.txt
+
+# Build
+python app.py --build
+
+# Start
+python app.py
+```
+
+The entry point downloads a pinned Node.js runtime into the pod cache, builds
+the Vite frontend, then starts FastAPI on port `8000`.
+
+Set these variables in the pod before deploying:
+
+```bash
+INKY_DATA_DIR=/home/instapod/inky-data
+INKY_DATABASE_URL=sqlite:////home/instapod/inky-data/inky.db
+INKY_PUBLIC_READ_ONLY=1
+VITE_INKY_APP_MODE=public
+VITE_INKY_DICTIONARY_TOOLS=1
+```
+
+The first startup downloads Node.js and runs `npm ci`, so it takes longer than
+later restarts. It also downloads RARLAB's `unrar` utility into the pod cache
+when neither `unar` nor `unrar` is already installed, so RAR dictionary
+preparation works without needing root access to the Python image.
+
+### Normalize Body Text Size
+
+This opt-in setting in **EPUB Optimizer Settings** makes ordinary paragraphs
+inherit the book’s body text size instead of using their own publisher sizing.
+It leaves shared stylesheets alone and skips recognizable captions, notes,
+verse, and other special formatting. Short or ambiguous paragraphs may be
+left as written. This changes only the optimized copy.
+
+## Downloads and Dictionary Tools
+
+The **Downloads** tab groups the public packages needed by CrossInk devices:
+
+- **Reader Fonts** for book reading.
+- **Dictionary Fonts**, which include IPA and other glyphs used in dictionary definitions.
+- **Ready-made Dictionaries** in StarDict archive format.
+
+Inky reads the available packages from the public [CrossInk assets repository](https://github.com/uxjulia/crossink-assets), using `fonts/cpfonts`, `fonts/dictionary-fonts`, and `dictionaries/English`, then proxies the selected download. No GitHub or R2 credentials are required for users.
+
+**Languages** lists individual YAML downloads from the same GitHub asset repository.
+Choose **Stable** or **Release candidate**, then **Download YAML** for the language
+you want. Copy the file into `/.crossink/languages/` on your SD card and select
+it in the reader's Language settings. No template upload or device connection is
+needed to download a language. Missing translations fall back to English.
+
+**Hyphenation** downloads one selected pack with its source and license notices.
+The download catalog and every file come from GitHub; Inky does not use the
+firmware's S3 download service. Language Tools is a separate editor and retains
+its own template import/export functionality.
+
+During the repository migration, Inky tries the new catalogs first and falls back to the previous repository names and folder paths if needed. ZIP downloads also retry the known locations if a package moves after its catalog was cached. At least one location must remain available; existing Inky installations need this update to use the fallbacks.
+
+### Prepare UI Fallback Font
+
+Under **Downloads → Fonts → Prepare UI Fallback Font**, upload one static regular `.ttf`
+or `.otf` file up to **32 MiB**. Inky checks its format and style, repacks CFF
+outline subroutines where applicable, verifies Unicode character and variation
+coverage, and returns a ZIP with the family folder and installation instructions.
+TrueType outlines are packaged unchanged. Original uploads are never modified.
+
+This can help a large CFF font that will not load on a reader: repacking reduces
+loading overhead even if the font becomes larger on disk. It preserves glyphs,
+hints, layout features, names, and embedded notices. The result shows the original
+and prepared font sizes and **character coverage preserved**; it does not claim
+that device loading or appearance has been verified. A prepared font can still
+exceed a reader's available memory. Variable fonts, collections, and bold or
+italic files are not accepted as the required regular face.
+
+Extract the ZIP and copy its family folder into `/.crossink/languages/fonts/`
+on the SD card. Move any old regular font out of that family folder first; files
+directly in `fonts` are ignored, and duplicate regular styles hide the family.
+Exit USB Drive or eject the card, then select the folder through
+**Settings → System → Device → UI Fallback Font**. Re-select it or restart after replacing
+a font. This requires a supported PSRAM reader, such as Picco, Sticky, X4 Classic,
+or X4 Pro. UI Fallback Font only adds characters missing from the built-in UI font; it does
+not restyle supported text or change the reading font. Keep the original font's
+license and attribution files with your copy.
+
+The tool needs Inky's backend and works in desktop, self-hosted, and public
+backend-backed builds. Preparation runs in a separate process with a default
+180-second limit (`INKY_UI_FONT_PREPARE_TIMEOUT_SECONDS`, 10–900). Temporary files
+are removed after the response finishes; no font is installed on a device.
+
+### Dictionary Tools
+
+Use **Dictionary Tools** to prepare a downloaded dictionary before installing it: upload the archive, download the prepared ZIP, and unzip its folder into `/.dictionaries` or `/dictionaries` on the device SD card. Enable this tool in backend-backed builds with:
+
+```bash
+VITE_INKY_DICTIONARY_TOOLS=1
+```
+
+`VITE_` variables are applied when the frontend is built, so rebuild or redeploy after changing this setting.
+
+Only set `INKY_AUTH_USERNAME` and `INKY_AUTH_PASSWORD` for a private instance.
+
+## Local Development
+
+Install all frontend and backend dependencies:
+
+```bash
+# Required by backend SVG rasterization.
+# Debian/Ubuntu/WSL: sudo apt-get install -y libcairo2
+# macOS: brew install cairo
+
+npm install
+```
+
+Run the API and frontend together with live reload:
+
+```bash
+npm run dev
+```
+
+Format supported frontend, desktop, config, and documentation files:
+
+```bash
+npm run format
+```
+
+Open:
+
+```text
+http://localhost:5173
+```
+
+### Local X4 Pro flash testing
+
+`npm run dev` and `npm run desktop:dev` expose the ignored local file
+`_test/firmware-x4-pro.bin` as the `local-x4-pro` X4 Pro pre-release in Flash
+Tools. This is development-only and is not available in production builds or
+deployments. To use another folder, set `INKY_DEV_FIRMWARE_DIR` before starting
+the development command; a relative path is resolved from the project root.
+
+To test public backend-backed mode locally:
+
+```bash
+INKY_PUBLIC_READ_ONLY=1 VITE_INKY_APP_MODE=public npm run dev
+```
+
+To test the static hosted browser mode locally:
+
+```bash
+VITE_INKY_APP_MODE=hosted npm run dev --prefix frontend
+```
+
+The root `postinstall` script installs the frontend packages and creates the
+backend Python virtualenv at `backend/.venv`. The API runs on
+`http://localhost:8001`, and Vite proxies `/api` to it.
+
+## iOS App For Local Testing
+
+The iOS target wraps the React frontend with Capacitor. When no Inky server URL
+is configured, the iOS app runs in standalone mode: it stores local files on the
+phone and sends them directly to a CrossInk device in File Transfer mode.
+
+Open the iOS project:
+
+```bash
+npm run ios:open
+```
+
+To show the development-only Server button for testing against a LAN backend,
+sync the iOS build with:
+
+```bash
+VITE_INKY_IOS_SERVER_SETTINGS=1 npm run ios:open
+```
+
+In Xcode, choose your personal Apple Account as the signing team, select your
+iPhone, and run the app.
+
+Standalone mode currently supports local file import and direct device sends.
+Backend-backed catalog sources, RSS article conversion, WebDAV browsing, and
+EPUB optimization still require the FastAPI backend.
+
+To use the iOS app with a backend instead of standalone mode, start the backend
+on your LAN:
+
+```bash
+npm run dev:api:lan
+```
+
+Find your Mac's Wi-Fi IP address:
+
+```bash
+ipconfig getifaddr en0
+```
+
+Then use the development Server button in the iOS app and set the Inky server
+URL to:
+
+```text
+http://YOUR_MAC_IP:8000
+```
+
+The iOS build uses local-network HTTP so it can talk to CrossInk device transfer
+endpoints and, optionally, a development backend.
+
+## Desktop App
+
+Run the desktop app in development:
+
+```bash
+npm run desktop:dev
+```
+
+This starts the Vite frontend, opens Electron, and launches the FastAPI backend
+on a local loopback port. Desktop storage lives in the operating system app data
+folder, separate from `backend/storage`.
+
+Build an unpacked desktop app for local testing:
+
+```bash
+npm run desktop:pack
+```
+
+Build distributable installers/packages:
+
+```bash
+npm run desktop:dist
+```
+
+The desktop package includes the React build and a PyInstaller-built FastAPI
+backend executable. Build releases on each target OS/architecture so compiled
+Python dependencies match that platform.
+
+## Device Send Flow
 
 1. On the reader, open **File Transfer**.
 2. For Wi-Fi, choose **Join Network** so the reader and Inky server are on the same network, then enter the address shown by the reader in Inky's Device panel.

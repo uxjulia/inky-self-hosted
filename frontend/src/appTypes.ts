@@ -27,6 +27,7 @@ export type OptimizerSettings = {
   section_split_byte_threshold: number;
   section_split_hard_byte_limit: number;
   remove_fonts: boolean;
+  normalize_body_font_size: boolean;
   remove_css: boolean;
   text_cleanup: boolean;
 };

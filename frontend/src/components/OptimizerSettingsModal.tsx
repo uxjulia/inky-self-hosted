@@ -228,6 +228,17 @@ export function OptimizerSettingsModal({
             />
             <span>Remove Embedded Fonts</span>
           </label>
+          <label
+            className="toggle-field"
+            title="Let regular paragraphs use the body text size instead of publisher sizing."
+          >
+            <input
+              type="checkbox"
+              checked={optimizerSettings.normalize_body_font_size}
+              onChange={(event) => onUpdateOptimizerSetting("normalize_body_font_size", event.target.checked)}
+            />
+            <span>Normalize Body Text Size</span>
+          </label>
           <label className="toggle-field">
             <input
               type="checkbox"

@@ -27,6 +27,7 @@ from html_cleaner import (
     remove_embedded_fonts_from_css, find_font_files, normalize_whitespace,
     add_chapter_page_breaks, strip_unnecessary_attributes
 )
+from prose_font_size import normalize_prose_font_size, prose_spine_paths
 from text_cleaner import clean_text_content, TextCleanOptions, TextCleanReport
 from css_cleanup import import_hrefs
 from epub_packager import (
@@ -62,6 +63,7 @@ class ProcessingOptions:
     target_device: str = 'xteink-x4'
     eink_quantize: bool = True  # 4-level grayscale for SSD1677
     remove_fonts: bool = True
+    normalize_body_font_size: bool = False
     remove_unused_css: bool = True
     light_novel_mode: bool = False
     light_novel_rotate_left: bool = True
@@ -590,12 +592,15 @@ def process_epub(input_path: str, output_path: str,
 
         # Step 11: Remove known download-site inserts and unnecessary attributes (70%).
         _progress(70, "Cleaning HTML...")
+        prose_paths = prose_spine_paths(opf_path) if options.normalize_body_font_size else set()
         for xhtml_path in content_files['xhtml']:
             if os.path.exists(xhtml_path):
                 with open(xhtml_path, 'rb') as f:
                     html_bytes = f.read()
                 repaired, oceanofpdf_removed = remove_oceanofpdf_containers(html_bytes)
                 report.oceanofpdf_containers_removed += oceanofpdf_removed
+                if prose_paths and Path(xhtml_path).resolve() in prose_paths:
+                    repaired = normalize_prose_font_size(repaired)
                 # Strip decorative attributes (data-*, aria-*, etc) for 380KB RAM device
                 repaired, stripped = strip_unnecessary_attributes(repaired)
                 report.attrs_stripped += stripped

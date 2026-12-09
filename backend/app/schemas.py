@@ -139,6 +139,7 @@ class OptimizeRequest(BaseModel):
     section_split_byte_threshold: int = Field(default=32768, ge=4096, le=1048576)
     section_split_hard_byte_limit: int = Field(default=49152, ge=4096, le=2097152)
     remove_fonts: bool = True
+    normalize_body_font_size: bool = False
     remove_css: bool = True
     text_cleanup: bool = True
 

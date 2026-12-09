@@ -312,3 +312,81 @@ test("CSS cleanup retains live selectors, imports, and document semantics", { ti
     await server.close();
   }
 });
+
+test("browser optimizer normalizes only opted-in, reflowable prose", { timeout: 30000 }, async () => {
+  const root = path.resolve(__dirname, "../frontend");
+  const localRequire = createRequire(path.join(root, "package.json"));
+  const vite = await import(
+    pathToFileURL(path.join(path.dirname(localRequire.resolve("vite/package.json")), "dist/node/index.js")).href
+  );
+  const server = await vite.createServer({ root, server: { host: "127.0.0.1", port: 0 } });
+  await server.listen();
+  let browser;
+  try {
+    browser = await chromium.launch({ headless: true, executablePath: process.env.INKY_BROWSER_EXECUTABLE });
+    const page = await browser.newPage();
+    const base = server.resolvedUrls.local[0];
+    await page.route(new URL("/prose-test", base).href, (route) =>
+      route.fulfill({ contentType: "text/html", body: "<!doctype html><title>Inky prose test</title>" })
+    );
+    await page.goto(new URL("/prose-test", base).href);
+    const fixture = readFileSync(path.resolve(__dirname, "../tests/fixtures/epub-prose-size.xhtml"), "utf8");
+    const actual = await page.evaluate(async (fixture) => {
+      const { optimizeEpubInBrowser } = await import("/src/browserEpubOptimizer.ts");
+      const { defaultOptimizerSettings } = await import("/src/appConstants.ts");
+      await import("/node_modules/jszip/dist/jszip.min.js");
+      const results = [];
+      for (const [enabled, fixed] of [
+        [false, false],
+        [true, false],
+        [true, true]
+      ]) {
+        const zip = new window.JSZip();
+        const css = "body {font-size: 20px} .publisher-small {font-size: 70% !important}";
+        zip.file("mimetype", "application/epub+zip", { compression: "STORE" });
+        zip.file(
+          "OPS/content.opf",
+          '<package xmlns="http://www.idpf.org/2007/opf" version="3.0"><metadata>' +
+            (fixed ? '<meta property="rendition:layout">pre-paginated</meta>' : "") +
+            '</metadata><manifest><item id="c" href="chapter.xhtml" media-type="application/xhtml+xml"/>' +
+            '<item id="s" href="style.css" media-type="text/css"/></manifest>' +
+            '<spine><itemref idref="c"/></spine></package>'
+        );
+        zip.file("OPS/chapter.xhtml", fixture);
+        zip.file("OPS/style.css", css);
+        const output = await optimizeEpubInBrowser(await zip.generateAsync({ type: "blob" }), "Fixture.epub", "x3", {
+          ...defaultOptimizerSettings,
+          normalize_body_font_size: enabled,
+          remove_css: false
+        });
+        const optimized = await window.JSZip.loadAsync(output.blob);
+        const chapter = await optimized.file("OPS/chapter.xhtml").async("text");
+        const doc = new DOMParser().parseFromString(chapter, "application/xhtml+xml");
+        const ids = [...doc.querySelectorAll("[id]")]
+          .filter((el) => el.getAttribute("style")?.includes("font-size: 1em !important"))
+          .map((el) => el.id);
+        const iframe = document.createElement("iframe");
+        const stylesheet = await optimized.file("OPS/style.css").async("text");
+        const loaded = new Promise((resolve) => iframe.addEventListener("load", resolve, { once: true }));
+        const style = doc.createElementNS("http://www.w3.org/1999/xhtml", "style");
+        style.textContent = stylesheet;
+        doc.querySelector("link[rel=stylesheet]").replaceWith(style);
+        iframe.srcdoc = new XMLSerializer().serializeToString(doc);
+        document.body.append(iframe);
+        await loaded;
+        const size = (id) => iframe.contentWindow.getComputedStyle(iframe.contentDocument.getElementById(id)).fontSize;
+        results.push({ ids, prose: size("ordinary"), caption: size("caption"), cssUnchanged: css === stylesheet });
+        iframe.remove();
+      }
+      return results;
+    }, fixture);
+    assert.deepEqual(actual, [
+      { ids: [], prose: "14px", caption: "16px", cssUnchanged: true },
+      { ids: ["ordinary", "bigger", "cjk"], prose: "20px", caption: "16px", cssUnchanged: true },
+      { ids: [], prose: "14px", caption: "16px", cssUnchanged: true }
+    ]);
+  } finally {
+    await browser?.close();
+    await server.close();
+  }
+});

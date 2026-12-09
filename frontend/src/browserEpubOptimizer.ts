@@ -1,3 +1,4 @@
+import { normalizeProseFontSize } from "./epubProseFontSize";
 import JSZip from "jszip";
 import { cssImportHrefs, removeUnusedCssRules } from "./epubCssCleanup";
 import type { DeviceTarget } from "./appTypes";
@@ -20,6 +21,7 @@ export type BrowserOptimizerSettings = {
   section_split_byte_threshold: number;
   section_split_hard_byte_limit: number;
   remove_fonts: boolean;
+  normalize_body_font_size?: boolean;
   remove_css: boolean;
   text_cleanup: boolean;
 };
@@ -108,6 +110,7 @@ export async function optimizeEpubInBrowser(
   if (!opfPath || !opfText) {
     throw new Error("Could not find the EPUB package document.");
   }
+  const prosePaths = settings.normalize_body_font_size ? parseProseSpinePaths(opfText, opfPath) : new Set<string>();
   const coverPath = settings.preserve_cover_color ? findCoverPath(opfText, opfPath) : null;
 
   const mimetype = zip.file("mimetype");
@@ -186,7 +189,7 @@ export async function optimizeEpubInBrowser(
   for (const [path, entry] of entries) {
     if (!entry.dir && xhtmlExtensionPattern.test(path)) {
       const text = decodeChapter(await entry.async("uint8array"));
-      const chapter = processXhtml(text, path, imageRenameMap, settings);
+      const chapter = processXhtml(text, path, imageRenameMap, settings, prosePaths.has(path));
       if (chapter === null) {
         declinedChapter = true;
         // A declined repair must not recode or otherwise rewrite the original.
@@ -422,7 +425,8 @@ function processXhtml(
   text: string,
   path: string,
   imageRenameMap: Map<string, string>,
-  settings: BrowserOptimizerSettings
+  settings: BrowserOptimizerSettings,
+  normalizeBodyFontSize: boolean
 ) {
   const parser = new DOMParser();
   let doc = parser.parseFromString(text, "application/xhtml+xml");
@@ -437,6 +441,7 @@ function processXhtml(
   }
 
   removeOceanOfPdfContainers(doc);
+  if (normalizeBodyFontSize) normalizeProseFontSize(doc);
 
   const serialized = serializeRepairedXhtml(doc, text);
   return settings.text_cleanup ? cleanTextContent(serialized) : serialized;
@@ -1233,6 +1238,37 @@ function normalizeCharactersPerReferencePage(value: number) {
 function countReferenceCharacters(text: string) {
   const normalized = text.replace(/\s+/g, " ").trim();
   return Array.from(normalized).length;
+}
+
+function parseProseSpinePaths(opfText: string, opfPath: string): Set<string> {
+  const doc = new DOMParser().parseFromString(opfText, "application/xml");
+  if (hasXmlParserError(doc)) return new Set();
+  const elements = Array.from(doc.getElementsByTagName("*"));
+  if (
+    elements.some(
+      (meta) =>
+        meta.localName === "meta" &&
+        meta.getAttribute("property") === "rendition:layout" &&
+        meta.textContent?.trim() === "pre-paginated"
+    )
+  ) {
+    return new Set();
+  }
+  const manifest = new Map<string, Element>();
+  for (const item of elements) {
+    const id = item.getAttribute("id");
+    if (item.localName === "item" && id) manifest.set(id, item);
+  }
+  const paths = new Set<string>();
+  for (const ref of elements) {
+    if (ref.localName !== "itemref" || ref.getAttribute("linear")?.toLowerCase() === "no") continue;
+    if (ref.getAttribute("properties")?.split(/\s+/).includes("rendition:layout-pre-paginated")) continue;
+    const item = manifest.get(ref.getAttribute("idref") || "");
+    if (!item || item.getAttribute("properties")?.split(/\s+/).includes("nav")) continue;
+    const href = item.getAttribute("href")?.split("#")[0];
+    if (href) paths.add(resolvePath(opfPath, safeDecodeURIComponent(href)));
+  }
+  return paths;
 }
 
 function parseSpineHrefs(opfText: string, opfPath: string) {

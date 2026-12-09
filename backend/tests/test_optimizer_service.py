@@ -132,6 +132,30 @@ class OptimizerServiceTests(unittest.TestCase):
             with zipfile.ZipFile(output) as archive:
                 self.assertEqual(archive.read("OEBPS/chapter.xhtml").decode(), f"<html><body>{chapter}</body></html>")
 
+    def test_prose_font_size_is_opt_in_and_skips_special_and_fixed_layout(self):
+        fixture = (Path(__file__).resolve().parents[2] / "tests/fixtures/epub-prose-size.xhtml").read_bytes()
+        for enabled, fixed in ((False, False), (True, False), (True, True)):
+            with self.subTest(enabled=enabled, fixed=fixed), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                epub = root / "source.epub"
+                write_minimal_epub(epub, "Font Size", "Author", extra_metadata=(
+                    '<meta property="rendition:layout">pre-paginated</meta>' if fixed else ""
+                ))
+                with zipfile.ZipFile(epub) as archive:
+                    files = {entry.filename: archive.read(entry) for entry in archive.infolist()}
+                files["OEBPS/chapter.xhtml"] = fixture
+                with zipfile.ZipFile(epub, "w") as archive:
+                    for path, data in files.items():
+                        archive.writestr(path, data)
+                output, _ = optimize_epub(epub, root / "out", OptimizeRequest(normalize_body_font_size=enabled))
+                with zipfile.ZipFile(output) as archive:
+                    doc = etree.fromstring(archive.read("OEBPS/chapter.xhtml"))
+                styles = {node.get("id"): node.get("style", "") for node in doc.xpath("//*[@id]")}
+                normalized = {id for id, style in styles.items() if "font-size: 1em !important" in style}
+                self.assertEqual(normalized, {"ordinary", "bigger", "cjk"} if enabled and not fixed else set())
+                self.assertIn("color: red", styles["bigger"])
+                self.assertEqual(styles["caption"], "font-size: .8em")
+
     def test_optimizer_preserves_curly_quotes_by_default(self):
         text = "“Hello,” she said. ‘It’s fine.’"
         with tempfile.TemporaryDirectory(prefix="inky_optimizer_service_") as tmp:
