@@ -32,9 +32,16 @@ try {
     "x4-classic": false,
     sticky: false,
     picco: false,
-    eego_a4: false
+    eego_a4: false,
+    "metalio-eink4-plus": false
   });
   assert.deepEqual(deviceTargetDefinition("x4-pro").profile, deviceTargetDefinition("x4").profile);
+  assert.deepEqual(deviceTargetDefinition("metalio-eink4-plus").profile, {
+    width: 1216,
+    height: 684,
+    displayLabel: "684 × 1216 display"
+  });
+  assert.equal(isDeviceTarget("metalio-eink4-plus"), true);
   assert.equal(isDeviceTarget("x4-pro"), true);
   assert.equal(isDeviceTarget("constructor"), false);
 

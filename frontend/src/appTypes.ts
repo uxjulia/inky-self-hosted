@@ -3,7 +3,8 @@ export type AppView = "app" | "help";
 export type RemoteSourceType = "opds" | "webdav" | "feed";
 export type SourceType = "local" | RemoteSourceType;
 export type Theme = "light" | "dark";
-export type DeviceTarget = "x4" | "x3" | "x4-pro" | "x4-classic" | "sticky" | "picco" | "eego_a4";
+export type DeviceTarget =
+  "x4" | "x3" | "x4-pro" | "x4-classic" | "sticky" | "picco" | "eego_a4" | "metalio-eink4-plus";
 export type TransferMode = "wifi" | "usb";
 export type SortMode = "source" | "date_added" | "title_asc" | "title_desc" | "type";
 export type ToastState = { message: string; tone: "success" | "error" };

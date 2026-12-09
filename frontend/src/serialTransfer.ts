@@ -97,7 +97,12 @@ export async function probeSerialDevice(): Promise<Record<string, unknown>> {
       const fields = parseSerialStatus(rawStatus);
       const deviceId = fields.device;
       return {
-        device: deviceId === "x4-pro" ? "Xteink X4 Pro" : deviceId || "USB Serial",
+        device:
+          deviceId === "x4-pro"
+            ? "Xteink X4 Pro"
+            : deviceId === "metalio-eink4-plus"
+              ? "Metalio E-Ink4 Plus"
+              : deviceId || "USB Serial",
         device_id: deviceId,
         ip: fields.ip || rawStatus || "USB",
         serial_status: fields

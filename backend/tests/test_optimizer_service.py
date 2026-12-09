@@ -374,6 +374,7 @@ class OptimizerServiceTests(unittest.TestCase):
             "sticky": (800, 480),
             "picco": (800, 480),
             "eego_a4": (768, 552),
+            "metalio-eink4-plus": (1216, 684),
         }
 
         for device, (expected_width, expected_height) in expected_targets.items():

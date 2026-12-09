@@ -3,12 +3,15 @@ import struct
 import zlib
 
 
+def supports_pxc_dimensions(width: int, height: int) -> bool:
+    return 0 < width <= 1024 and 0 < height <= 1024 and ((width + 3) // 4) * height <= 128 * 1024
+
+
 def encode_pxc2(raw_pxc: bytes) -> bytes:
     width, height = struct.unpack_from('<HH', raw_pxc)
     raw = raw_pxc[4:]
     row_bytes = (width + 3) // 4
-    if not (0 < width <= 1024 and 0 < height <= 1024 and
-            len(raw) == row_bytes * height and len(raw) <= 128 * 1024):
+    if not supports_pxc_dimensions(width, height) or len(raw) != row_bytes * height:
         raise ValueError('Unsupported PXC dimensions')
     blocks = []
     for sequence, offset in enumerate(range(0, len(raw), 2048)):
@@ -40,7 +43,7 @@ def index_entries(entries: list[dict]) -> list[dict]:
                 not safe_path(pxc, 64) or not pxc.startswith('META-INF/crossink/pxc/')):
             continue
         width, height = entry['width'], entry['height']
-        if not (0 < width <= 1024 and 0 < height <= 1024 and (width + 3) // 4 * height <= 131072):
+        if not supports_pxc_dimensions(width, height):
             continue
         seen.add(href)
         result.append(entry)

@@ -1578,7 +1578,12 @@ export default function App() {
               method: "POST",
               body: JSON.stringify({ device_url: resolvedDeviceUrl })
             });
-      if (transferMode === "usb" && (status.device_id === "x4-pro" || status.device_id === "x4-classic")) {
+      if (
+        transferMode === "usb" &&
+        (status.device_id === "x4-pro" ||
+          status.device_id === "x4-classic" ||
+          status.device_id === "metalio-eink4-plus")
+      ) {
         setDevice(status.device_id);
       }
       setDeviceStatus(

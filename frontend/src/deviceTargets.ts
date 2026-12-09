@@ -31,6 +31,12 @@ const PROFILE_552_X_768: OptimizationProfile = {
   displayLabel: "552 × 768 display"
 };
 
+const PROFILE_684_X_1216: OptimizationProfile = {
+  width: 1216,
+  height: 684,
+  displayLabel: "684 × 1216 display"
+};
+
 export const DEVICE_TARGETS: Record<DeviceTarget, DeviceTargetDefinition> = {
   x4: { id: "x4", label: "Xteink X4", profile: PROFILE_480_X_800, supportsEmbeddedFonts: false },
   x3: { id: "x3", label: "Xteink X3", profile: PROFILE_528_X_792, supportsEmbeddedFonts: false },
@@ -43,7 +49,13 @@ export const DEVICE_TARGETS: Record<DeviceTarget, DeviceTargetDefinition> = {
   },
   sticky: { id: "sticky", label: "Seeed Studio Sticky", profile: PROFILE_480_X_800, supportsEmbeddedFonts: true },
   picco: { id: "picco", label: "BOOX Picco", profile: PROFILE_480_X_800, supportsEmbeddedFonts: true },
-  eego_a4: { id: "eego_a4", label: "EEGO A4", profile: PROFILE_552_X_768, supportsEmbeddedFonts: true }
+  eego_a4: { id: "eego_a4", label: "EEGO A4", profile: PROFILE_552_X_768, supportsEmbeddedFonts: true },
+  "metalio-eink4-plus": {
+    id: "metalio-eink4-plus",
+    label: "Metalio E-Ink4 Plus",
+    profile: PROFILE_684_X_1216,
+    supportsEmbeddedFonts: true
+  }
 };
 
 export const DEVICE_TARGET_OPTIONS = [
@@ -53,7 +65,8 @@ export const DEVICE_TARGET_OPTIONS = [
   DEVICE_TARGETS["x4-classic"],
   DEVICE_TARGETS.sticky,
   DEVICE_TARGETS.picco,
-  DEVICE_TARGETS.eego_a4
+  DEVICE_TARGETS.eego_a4,
+  DEVICE_TARGETS["metalio-eink4-plus"]
 ];
 
 export function isDeviceTarget(value: unknown): value is DeviceTarget {
