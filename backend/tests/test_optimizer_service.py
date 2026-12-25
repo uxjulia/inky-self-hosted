@@ -17,6 +17,46 @@ from app.schemas import OptimizeRequest
 
 
 class OptimizerServiceTests(unittest.TestCase):
+    def test_optimizer_preserves_unicode_spacing_and_hyphenation(self):
+        fixture = (Path(__file__).resolve().parents[2] / "tests/fixtures/epub-unicode-spacing.xhtml").read_bytes()
+
+        def paragraphs(chapter):
+            tree = etree.fromstring(chapter)
+            return {
+                element.get("id"): "".join(element.itertext())
+                for element in tree.xpath('//*[local-name()="p"]')
+            }
+
+        expected = paragraphs(fixture)
+        for device in ("picco", "x4-pro"):
+            for cleanup in (True, False):
+                with self.subTest(device=device, cleanup=cleanup), tempfile.TemporaryDirectory() as tmp:
+                    root = Path(tmp)
+                    source = root / "source.epub"
+                    write_minimal_epub(source, "Spacing Fixture", "Author",
+                                       extra_metadata="<dc:language>ru</dc:language>")
+                    with zipfile.ZipFile(source) as archive:
+                        files = {entry.filename: archive.read(entry) for entry in archive.infolist()}
+                    files["OEBPS/chapter.xhtml"] = fixture
+                    with zipfile.ZipFile(source, "w") as archive:
+                        for path, data in files.items():
+                            archive.writestr(path, data)
+                    output, _ = optimize_epub(
+                        source, root / "out", OptimizeRequest(device=device, text_cleanup=cleanup)
+                    )
+                    with zipfile.ZipFile(output) as archive:
+                        self.assertEqual(paragraphs(archive.read("OEBPS/chapter.xhtml")), expected)
+                        opf = etree.fromstring(archive.read("OEBPS/content.opf"))
+                        self.assertEqual(opf.xpath('//*[local-name()="language"]/text()'), ["ru"])
+
+    def test_optional_quote_normalization_keeps_nonbreaking_space(self):
+        from text_cleaner import TextCleanOptions, clean_text_content
+
+        source = '<html><body><p>“Bonjour&#160;!”</p></body></html>'.encode()
+        result, _ = clean_text_content(source, TextCleanOptions(normalize_quotes=True))
+        paragraph = etree.fromstring(result).find(".//p")
+        self.assertEqual(paragraph.text, '"Bonjour\u00a0!"')
+
     def test_optimizer_repairs_chapter_before_renaming_images(self):
         with tempfile.TemporaryDirectory(prefix="inky_optimizer_service_") as tmp:
             tmpdir = Path(tmp)

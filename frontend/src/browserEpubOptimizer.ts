@@ -1371,11 +1371,9 @@ function buildOptimizerManifest(
 }
 
 function cleanTextContent(text: string) {
-  return text
-    .replace(/[\u200B-\u200D\uFEFF]/g, "")
-    .replace(/\u00A0/g, " ")
-    .replace(/\u2026/g, "...")
-    .replace(/[ \t]+\n/g, "\n");
+  // Unicode spaces, hyphenation controls and joiners carry author-defined
+  // line-breaking or shaping semantics. Keep them intact, like the server.
+  return text.replace(/[ \t]+\n/g, "\n");
 }
 
 function extractMetadata(opfText: string): Metadata {

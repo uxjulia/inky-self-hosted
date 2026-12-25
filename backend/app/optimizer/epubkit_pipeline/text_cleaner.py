@@ -72,7 +72,6 @@ SMART_QUOTE_MAP = {
     '\u201c': '"',   # left double quote
     '\u201d': '"',   # right double quote
     '\u2026': '...', # ellipsis character
-    '\u00a0': ' ',   # non-breaking space
     '\u201a': ',',   # low-9 quote (often misread comma)
 }
 
@@ -110,8 +109,9 @@ def _fix_whitespace(text: str) -> tuple[str, int]:
     # Multiple spaces/tabs to single space
     result, n = re.subn(r'[ \t]{2,}', ' ', text)
     count += n
-    # Space before punctuation (but not ellipsis)
-    result, n = re.subn(r'\s+([.,;:!?])', r'\1', result)
+    # Remove accidental ASCII spaces before punctuation, not intentional
+    # Unicode spaces (e.g. French no-break spaces before ! or ?).
+    result, n = re.subn(r'[ \t]+([.,;:!?])', r'\1', result)
     count += n
     return result, count
 
