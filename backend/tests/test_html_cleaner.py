@@ -109,12 +109,12 @@ class HtmlCleanerTests(unittest.TestCase):
         cleaned, removed = strip_unnecessary_attributes(xhtml)
         result = cleaned.decode('utf-8')
 
-        self.assertEqual(removed, 2)
+        self.assertEqual(removed, 1)
         self.assertIn('aria-label="3"', result)
         self.assertIn('epub:type="pagebreak"', result)
         self.assertIn('role="doc-pagebreak"', result)
         self.assertIn('id="pg_3"', result)
-        self.assertNotIn('data-extra', result)
+        self.assertIn('data-extra', result)
         self.assertNotIn('tabindex', result)
 
     def test_role_only_pagebreak_keeps_label_and_role(self):
@@ -130,19 +130,23 @@ class HtmlCleanerTests(unittest.TestCase):
         self.assertIn('aria-label="iv"', result)
         self.assertIn('role="doc-pagebreak"', result)
 
-    def test_non_pagebreak_aria_and_role_are_still_stripped(self):
+    def test_semantic_attributes_are_preserved(self):
         xhtml = (
             '<html xmlns="http://www.w3.org/1999/xhtml">'
-            '<body><span aria-label="decorative" id="note" role="note">Text</span></body></html>'
+            '<body><span aria-label="decorative" id="note" role="note">Text</span>'
+            '<p dir="rtl" hidden="hidden">Hidden</p><img data-AmznRemoved-M8="true" src="x.jpg"/>'
+            '<span data-custom="value" aria-hidden="true" tabindex="0">Custom</span></body></html>'
         ).encode('utf-8')
 
         cleaned, removed = strip_unnecessary_attributes(xhtml)
         result = cleaned.decode('utf-8')
 
-        self.assertEqual(removed, 2)
+        self.assertEqual(removed, 1)
         self.assertIn('id="note"', result)
-        self.assertNotIn('aria-label', result)
-        self.assertNotIn('role="note"', result)
+        for attribute in ('aria-label="decorative"', 'role="note"', 'dir="rtl"', 'hidden="hidden"',
+                          'data-AmznRemoved-M8="true"', 'data-custom="value"', 'aria-hidden="true"'):
+            self.assertIn(attribute, result)
+        self.assertNotIn('tabindex', result)
 
 
 if __name__ == '__main__':

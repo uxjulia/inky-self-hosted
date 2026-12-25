@@ -28,6 +28,7 @@ from html_cleaner import (
     add_chapter_page_breaks, strip_unnecessary_attributes
 )
 from text_cleaner import clean_text_content, TextCleanOptions, TextCleanReport
+from css_cleanup import import_hrefs
 from epub_packager import (
     extract_epub, package_epub, remove_os_artifacts, has_drm, find_opf_path
 )
@@ -201,30 +202,29 @@ def _norm_path(path: Path | str) -> str:
     return os.path.normcase(os.path.abspath(os.path.normpath(str(path))))
 
 
-def _resolve_local_href(base_path: str, href: str) -> str | None:
-    href = (href or '').split('#')[0].strip()
-    if not href or re.match(r'^[a-zA-Z][a-zA-Z0-9+.-]*:', href):
+def _resolve_local_href(base_path: str, href: str, epub_root: str | None = None) -> str | None:
+    href = re.split(r'[?#]', href or '', maxsplit=1)[0].strip()
+    if not href or href.startswith('//') or re.match(r'^[a-zA-Z][a-zA-Z0-9+.-]*:', href):
         return None
+    decoded = unquote(href)
+    if decoded.startswith('/'):
+        if epub_root is None:
+            return None
+        return _norm_path(Path(epub_root) / decoded.lstrip('/'))
+    return _norm_path(Path(base_path).parent / decoded)
 
-    return _norm_path(Path(base_path).parent / unquote(href))
 
-
-def _collect_css_imports(css_path: str, css_paths: set[str]) -> set[str]:
-    try:
-        css_text = Path(css_path).read_text(encoding='utf-8', errors='ignore')
-    except OSError:
-        return set()
-
+def _collect_css_imports(css_text: str, css_path: str, css_paths: set[str], epub_root: str | None) -> set[str] | None:
+    hrefs = import_hrefs(css_text)
+    if hrefs is None:
+        return None
     imports = set()
-    for match in re.finditer(
-        r'@import\s+(?:url\(\s*)?[\'"]?([^\'")\s;]+)',
-        css_text,
-        flags=re.IGNORECASE,
-    ):
-        imported = _resolve_local_href(css_path, match.group(1))
+    for href in hrefs:
+        if href.startswith('/') and not href.startswith('//') and epub_root is None:
+            return None
+        imported = _resolve_local_href(css_path, href, epub_root)
         if imported in css_paths:
             imports.add(imported)
-
     return imports
 
 
@@ -239,7 +239,7 @@ def _merge_selector_sets(selector_sets: list[tuple[set, set, set]]) -> tuple[set
     return classes, ids, elements
 
 
-def _tree_shake_css(content_files: dict, opf_path: str) -> tuple[int, int]:
+def _tree_shake_css(content_files: dict, opf_path: str, epub_root: str | None = None) -> tuple[int, int]:
     css_paths = {
         _norm_path(css_path): css_path
         for css_path in content_files['css']
@@ -248,9 +248,11 @@ def _tree_shake_css(content_files: dict, opf_path: str) -> tuple[int, int]:
     if not css_paths:
         return 0, 0
 
+    css_keys = set(css_paths)
     xhtml_selectors = {}
     css_importers = {css_key: set() for css_key in css_paths}
     xhtml_css_links = {}
+    imported_targets = set()
 
     for xhtml_path in content_files['xhtml']:
         if not os.path.exists(xhtml_path):
@@ -261,20 +263,45 @@ def _tree_shake_css(content_files: dict, opf_path: str) -> tuple[int, int]:
 
         xhtml_key = _norm_path(xhtml_path)
         xhtml_selectors[xhtml_key] = collect_used_selectors(xhtml_bytes)
+        if not xhtml_selectors[xhtml_key][2]:
+            return 0, 0
+
+        # An inline stylesheet may import another file. Retain those references
+        # even when the firmware currently ignores some inline stylesheet syntax.
+        try:
+            chapter = etree.fromstring(xhtml_bytes, etree.XMLParser(resolve_entities=False, no_network=True))
+        except etree.XMLSyntaxError:
+            return 0, 0
+        for style in chapter.xpath('//*[local-name()="style"]'):
+            imported = _collect_css_imports(''.join(style.itertext()), xhtml_path, css_keys, epub_root)
+            if imported is None:
+                return 0, 0
+            for imported_key in imported:
+                imported_targets.add(imported_key)
+                css_importers[imported_key].add(xhtml_key)
 
         links = []
         for href in collect_stylesheet_links(xhtml_bytes):
-            css_key = _resolve_local_href(xhtml_path, href)
+            if href.startswith('/') and not href.startswith('//') and epub_root is None:
+                return 0, 0
+            css_key = _resolve_local_href(xhtml_path, href, epub_root)
             if css_key in css_paths:
                 links.append((href, css_key))
                 css_importers[css_key].add(xhtml_key)
         if links:
             xhtml_css_links[xhtml_key] = links
 
-    css_imports = {
-        css_key: _collect_css_imports(css_path, set(css_paths))
-        for css_key, css_path in css_paths.items()
-    }
+    css_imports = {}
+    for css_key, css_path in css_paths.items():
+        try:
+            source = Path(css_path).read_text(encoding='utf-8')
+        except (OSError, UnicodeError):
+            return 0, 0
+        imports = _collect_css_imports(source, css_path, css_keys, epub_root)
+        if imports is None:
+            # A path we cannot parse is not proof that a stylesheet is unused.
+            return 0, 0
+        css_imports[css_key] = imports
     changed = True
     while changed:
         changed = False
@@ -283,6 +310,7 @@ def _tree_shake_css(content_files: dict, opf_path: str) -> tuple[int, int]:
             if not importers:
                 continue
             for imported_key in imported_keys:
+                imported_targets.add(imported_key)
                 before = len(css_importers[imported_key])
                 css_importers[imported_key].update(importers)
                 changed = changed or len(css_importers[imported_key]) != before
@@ -302,14 +330,13 @@ def _tree_shake_css(content_files: dict, opf_path: str) -> tuple[int, int]:
         ]
         used_classes, used_ids, used_elements = _merge_selector_sets(selector_sets)
 
-        with open(css_path, 'r', encoding='utf-8', errors='ignore') as f:
-            css_text = f.read()
+        css_text = Path(css_path).read_text(encoding='utf-8')
         cleaned, removed = remove_unused_css(css_text, used_classes, used_ids, used_elements)
         rules_removed += removed
         if removed > 0:
             with open(css_path, 'w', encoding='utf-8') as f:
                 f.write(cleaned)
-        if not cleaned.strip():
+        if not cleaned.strip() and css_key not in imported_targets:
             css_files_to_remove.add(css_key)
 
     if not css_files_to_remove:
@@ -333,7 +360,7 @@ def _tree_shake_css(content_files: dict, opf_path: str) -> tuple[int, int]:
                 f.write(cleaned)
 
     removed_css_paths = [css_paths[css_key] for css_key in css_files_to_remove]
-    remove_css_files_from_opf(opf_path, removed_css_paths)
+    remove_css_files_from_opf(opf_path, removed_css_paths, epub_root)
     files_removed = 0
     for css_path in removed_css_paths:
         if os.path.exists(css_path):
@@ -578,7 +605,7 @@ def process_epub(input_path: str, output_path: str,
         # Step 12: Remove unused CSS (74%)
         if options.remove_unused_css and not unrepaired_chapters:
             _progress(76, "Removing unused CSS...")
-            css_rules_removed, css_files_removed = _tree_shake_css(content_files, opf_path)
+            css_rules_removed, css_files_removed = _tree_shake_css(content_files, opf_path, work_dir)
             report.css_rules_removed += css_rules_removed
             report.css_files_removed += css_files_removed
 

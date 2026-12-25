@@ -57,6 +57,52 @@ class OptimizerServiceTests(unittest.TestCase):
         paragraph = etree.fromstring(result).find(".//p")
         self.assertEqual(paragraph.text, '"Bonjour\u00a0!"')
 
+    def test_css_cleanup_preserves_renderable_styles_and_attributes(self):
+        from urllib.parse import quote
+        fixture = Path(__file__).resolve().parents[2] / "tests/fixtures/epub-css-cleanup"
+        css_files = sorted(fixture.glob("*.css"))
+        for cleanup in (True, False):
+            with self.subTest(cleanup=cleanup), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                source = root / "source.epub"
+                write_minimal_epub(source, "CSS Fixture", "Author")
+                with zipfile.ZipFile(source) as archive:
+                    container = archive.read("META-INF/container.xml").replace(b"OEBPS/", b"OPS/")
+                    opf = archive.read("OEBPS/content.opf")
+                css_manifest = "".join(
+                    f'<item id="css{i}" href="{quote(path.name)}" media-type="text/css"/>'
+                    for i, path in enumerate(css_files)
+                )
+                opf = opf.replace(b"</manifest>", (css_manifest + "</manifest>").encode())
+                with zipfile.ZipFile(source, "w") as archive:
+                    archive.writestr("mimetype", "application/epub+zip")
+                    archive.writestr("META-INF/container.xml", container)
+                    archive.writestr("OPS/content.opf", opf)
+                    archive.writestr("OPS/chapter.xhtml", (fixture / "chapter.xhtml").read_bytes())
+                    for path in css_files:
+                        archive.writestr("OPS/" + path.name, path.read_bytes())
+                output, _ = optimize_epub(source, root / "out", OptimizeRequest(
+                    device="picco", remove_css=cleanup, remove_fonts=False
+                ))
+                with zipfile.ZipFile(output) as archive:
+                    css = archive.read("OPS/main.css").decode()
+                    original = (fixture / "main.css").read_text()
+                    expected = original.replace(".dead {font-size:99px}", "").replace(
+                        ".unused::first-letter {initial-letter:3}", ""
+                    ) if cleanup else original
+                    self.assertEqual(css, expected)
+                    for name in ("chapter styles.css", "empty imported.css", "root stylesheet.css", "inline stylesheet.css"):
+                        self.assertIn("OPS/" + name, archive.namelist())
+                    if cleanup:
+                        self.assertEqual(archive.read("OPS/empty imported.css").decode().strip(), "")
+                        self.assertNotIn("OPS/dead link.css", archive.namelist())
+                        self.assertNotIn("OPS/orphan.css", archive.namelist())
+                        self.assertNotIn("dead%20link.css", archive.read("OPS/content.opf").decode())
+                    chapter = etree.fromstring(archive.read("OPS/chapter.xhtml"))
+                    for name in ("dir", "hidden", "role", "aria-label", "data-custom", "data-AmznRemoved-M8"):
+                        self.assertTrue(chapter.xpath(f'//*[@{name}]'), name)
+                    self.assertTrue(chapter.xpath('//*[@*[local-name()="type"]="footnote"]'))
+
     def test_optimizer_repairs_chapter_before_renaming_images(self):
         with tempfile.TemporaryDirectory(prefix="inky_optimizer_service_") as tmp:
             tmpdir = Path(tmp)

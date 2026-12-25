@@ -8,12 +8,8 @@ from pathlib import Path
 from typing import Optional
 
 from lxml import etree
-import cssutils
-import logging
+from css_cleanup import prune_unused_rules, selector_matches_used, remove_font_faces
 from xml.sax.saxutils import escape
-
-# Suppress cssutils noisy logging
-cssutils.log.setLevel(logging.CRITICAL)
 
 XHTML_NS = 'http://www.w3.org/1999/xhtml'
 FONT_EXTENSIONS = {'.ttf', '.otf', '.woff', '.woff2', '.eot'}
@@ -185,70 +181,18 @@ def remove_oceanofpdf_containers(xhtml_bytes: bytes) -> tuple[bytes, int]:
 
 
 def remove_unused_css(css_text: str, used_classes: set, used_ids: set, used_elements: set) -> tuple[str, int]:
-    """
-    Remove CSS rules that don't match any elements in the EPUB content.
-    Returns (cleaned CSS text, count of removed rules).
-    """
-    try:
-        sheet = cssutils.parseString(css_text)
-    except Exception:
-        return css_text, 0
-
-    removed = 0
-    rules_to_remove = []
-
-    for rule in sheet:
-        if rule.type != rule.STYLE_RULE:
-            continue
-
-        # Check if any selector in this rule matches used elements
-        selector_text = rule.selectorText
-        if not _selector_matches_used(selector_text, used_classes, used_ids, used_elements):
-            rules_to_remove.append(rule)
-            removed += 1
-
-    for rule in rules_to_remove:
-        sheet.deleteRule(rule)
-
-    return sheet.cssText.decode('utf-8') if isinstance(sheet.cssText, bytes) else sheet.cssText, removed
+    """Remove only rules proven unused without reserializing live CSS."""
+    return prune_unused_rules(css_text, used_classes, used_ids, used_elements)
 
 
 def _selector_matches_used(selector_text: str, used_classes: set, used_ids: set, used_elements: set) -> bool:
-    """Check if a CSS selector potentially matches any used classes, IDs, or elements."""
-    # Always keep broad document selectors.
-    if selector_text.strip() in ('*', 'html', 'body'):
-        return True
-
-    selectors = re.split(r'\s*,\s*', selector_text)
-
-    for sel in selectors:
-        classes = re.findall(r'\.([a-zA-Z_][\w-]*)', sel)
-        ids = re.findall(r'#([a-zA-Z_][\w-]*)', sel)
-
-        if classes or ids:
-            classes_match = all(c in used_classes for c in classes)
-            ids_match = all(i in used_ids for i in ids)
-            if classes_match and ids_match:
-                return True
-            continue
-
-        # Keep pseudo-class/element rules and attribute selectors when there is
-        # no class/id anchor to prove them dead.
-        if '::' in sel or ':' in sel or '[' in sel:
-            return True
-
-        elements = re.findall(r'(?:^|[\s>+~])([a-zA-Z][\w-]*)', sel.strip())
-        if elements and any(e.lower() in used_elements for e in elements):
-            return True
-
-    return False
+    return selector_matches_used(selector_text, used_classes, used_ids, used_elements)
 
 
 def collect_stylesheet_links(xhtml_bytes: bytes) -> list[str]:
     """Return stylesheet hrefs referenced by XHTML <link> elements."""
     try:
-        parser = etree.HTMLParser(recover=True)
-        tree = etree.fromstring(xhtml_bytes, parser)
+        tree = etree.fromstring(xhtml_bytes, etree.XMLParser(resolve_entities=False, no_network=True))
     except Exception:
         return []
 
@@ -276,8 +220,7 @@ def remove_stylesheet_links(xhtml_bytes: bytes, hrefs_to_remove: set[str]) -> tu
         return xhtml_bytes, 0
 
     try:
-        parser = etree.HTMLParser(recover=True)
-        tree = etree.fromstring(xhtml_bytes, parser)
+        tree = etree.fromstring(xhtml_bytes, etree.XMLParser(resolve_entities=False, no_network=True))
     except Exception:
         return xhtml_bytes, 0
 
@@ -296,13 +239,19 @@ def remove_stylesheet_links(xhtml_bytes: bytes, hrefs_to_remove: set[str]) -> tu
         if href in hrefs_to_remove and ('stylesheet' in rel or link_type == 'text/css'):
             parent = el.getparent()
             if parent is not None:
+                if el.tail:
+                    previous = el.getprevious()
+                    if previous is None:
+                        parent.text = (parent.text or '') + el.tail
+                    else:
+                        previous.tail = (previous.tail or '') + el.tail
                 parent.remove(el)
                 removed += 1
 
     if removed == 0:
         return xhtml_bytes, 0
 
-    result = etree.tostring(tree, encoding='unicode', pretty_print=True, method='html')
+    result = etree.tostring(tree, encoding='unicode', method='xml')
     return result.encode('utf-8'), removed
 
 
@@ -316,8 +265,7 @@ def collect_used_selectors(xhtml_bytes: bytes) -> tuple[set, set, set]:
     elements = set()
 
     try:
-        parser = etree.HTMLParser(recover=True)
-        tree = etree.fromstring(xhtml_bytes, parser)
+        tree = etree.fromstring(xhtml_bytes, etree.XMLParser(resolve_entities=False, no_network=True))
     except Exception:
         return classes, ids, elements
 
@@ -343,29 +291,8 @@ def collect_used_selectors(xhtml_bytes: bytes) -> tuple[set, set, set]:
 
 
 def remove_embedded_fonts_from_css(css_text: str) -> tuple[str, int]:
-    """
-    Remove @font-face rules from CSS.
-    Returns (cleaned CSS, count of removed @font-face rules).
-    """
-    try:
-        sheet = cssutils.parseString(css_text)
-    except Exception:
-        return css_text, 0
-
-    removed = 0
-    rules_to_remove = []
-
-    for rule in sheet:
-        if rule.type == rule.FONT_FACE_RULE:
-            rules_to_remove.append(rule)
-            removed += 1
-
-    for rule in rules_to_remove:
-        sheet.deleteRule(rule)
-
-    # Also remove font-family declarations that reference custom fonts
-    result = sheet.cssText.decode('utf-8') if isinstance(sheet.cssText, bytes) else sheet.cssText
-    return result, removed
+    """Remove requested font-face rules without reserializing other styles."""
+    return remove_font_faces(css_text)
 
 
 def find_font_files(file_list: list[str]) -> list[str]:
@@ -469,15 +396,16 @@ KEEP_ATTRS = frozenset({
     'xmlns', 'version', 'media-type', 'properties',
     'rel', 'media', 'width', 'height', 'colspan', 'rowspan',
     'scope', 'headers', 'border', 'cellpadding', 'cellspacing',
+    'role', 'dir', 'hidden', 'lang', 'aria-label',
 })
 
-# Attribute prefixes to always strip
-STRIP_ATTR_PREFIXES = ('data-', 'aria-', 'epub:')
+# Author-defined attributes and semantics can influence current or future rendering.
+KEEP_ATTR_PREFIXES = ('data-', 'aria-', 'epub:')
 
 
 def strip_unnecessary_attributes(xhtml_bytes: bytes) -> tuple[bytes, int]:
     """
-    Strip decorative/accessibility attributes that e-ink readers ignore.
+    Strip legacy editing and interaction attributes, not document semantics.
     Reduces file size and parsing overhead for the 380KB-RAM ESP32-C3.
 
     Keeps: class, id, href, src, style, alt, title, xmlns, and other
@@ -521,17 +449,16 @@ def strip_unnecessary_attributes(xhtml_bytes: bytes) -> tuple[bytes, int]:
             if attr_local in ('href', 'src', 'type', 'lang'):
                 continue
 
-            # Strip known-useless prefixes
-            if any(attr_name.startswith(p) for p in STRIP_ATTR_PREFIXES):
-                attrs_to_remove.append(attr)
+            # Keep custom, EPUB and accessibility semantics. In particular,
+            # Kindle's data-AmznRemoved-M8 marker suppresses fallback images.
+            if any(attr_name.startswith(p) for p in KEEP_ATTR_PREFIXES):
                 continue
 
             # Strip other non-essential attributes
-            if attr_name in ('role', 'tabindex', 'accesskey', 'draggable',
+            if attr_name in ('tabindex', 'accesskey', 'draggable',
                              'contenteditable', 'spellcheck', 'autocorrect',
-                             'autocapitalize', 'autofocus', 'dir',
-                             'translate', 'inputmode', 'enterkeyhint',
-                             'hidden', 'inert', 'popover'):
+                             'autocapitalize', 'autofocus',
+                             'inputmode', 'enterkeyhint'):
                 attrs_to_remove.append(attr)
 
         for attr in attrs_to_remove:
@@ -539,7 +466,7 @@ def strip_unnecessary_attributes(xhtml_bytes: bytes) -> tuple[bytes, int]:
             removed += 1
 
     if removed > 0:
-        result = etree.tostring(tree, encoding='unicode', pretty_print=True)
+        result = etree.tostring(tree, encoding='unicode')
         return result.encode('utf-8'), removed
 
     return xhtml_bytes, removed

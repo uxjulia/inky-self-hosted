@@ -201,3 +201,114 @@ test("browser optimizer preserves Unicode spaces, hyphenation controls and joine
     await server.close();
   }
 });
+
+test("CSS cleanup retains live selectors, imports, and document semantics", { timeout: 30000 }, async () => {
+  const fs = require("node:fs");
+  const root = path.resolve(__dirname, "../frontend");
+  const fixtureDir = path.resolve(__dirname, "../tests/fixtures/epub-css-cleanup");
+  const fixture = Object.fromEntries(
+    fs.readdirSync(fixtureDir).map((name) => [name, fs.readFileSync(path.join(fixtureDir, name), "utf8")])
+  );
+  const localRequire = createRequire(path.join(root, "package.json"));
+  const vite = await import(
+    pathToFileURL(path.join(path.dirname(localRequire.resolve("vite/package.json")), "dist/node/index.js")).href
+  );
+  const server = await vite.createServer({ root, server: { host: "127.0.0.1", port: 0 } });
+  await server.listen();
+  try {
+    const browser = await chromium.launch({ headless: true, executablePath: process.env.INKY_BROWSER_EXECUTABLE });
+    try {
+      const page = await browser.newPage();
+      const base = server.resolvedUrls.local[0];
+      await page.route(new URL("/css-test", base).href, (route) =>
+        route.fulfill({ contentType: "text/html", body: "<!doctype html><title>Inky CSS test</title>" })
+      );
+      await page.goto(new URL("/css-test", base).href);
+      const actual = await page.evaluate(async (files) => {
+        const { optimizeEpubInBrowser } = await import("/src/browserEpubOptimizer.ts");
+        const { defaultOptimizerSettings } = await import("/src/appConstants.ts");
+        const { cssImportHrefs, removeUnusedCssRules } = await import("/src/epubCssCleanup.ts");
+        await import("/node_modules/jszip/dist/jszip.min.js");
+        const JSZip = window.JSZip;
+        const zip = new JSZip();
+        zip.file("mimetype", "application/epub+zip", { compression: "STORE" });
+        zip.file(
+          "META-INF/container.xml",
+          '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0"><rootfiles><rootfile full-path="OPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>'
+        );
+        const cssManifest = Object.keys(files)
+          .filter((name) => name.endsWith(".css"))
+          .map((name, i) => '<item id="css' + i + '" href="' + encodeURIComponent(name) + '" media-type="text/css"/>')
+          .join("");
+        zip.file(
+          "OPS/content.opf",
+          '<package xmlns="http://www.idpf.org/2007/opf" version="3.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>CSS Fixture</dc:title></metadata><manifest><item id="c" href="chapter.xhtml" media-type="application/xhtml+xml"/>' +
+            cssManifest +
+            '</manifest><spine><itemref idref="c"/></spine></package>'
+        );
+        for (const [name, data] of Object.entries(files)) zip.file("OPS/" + name, data);
+        const input = await zip.generateAsync({ type: "blob" });
+        const results = [];
+        for (const remove_css of [true, false]) {
+          const output = await optimizeEpubInBrowser(input, "CSS Fixture.epub", "picco", {
+            ...defaultOptimizerSettings,
+            remove_fonts: false,
+            remove_css
+          });
+          const optimized = await JSZip.loadAsync(output.blob);
+          const chapter = new DOMParser().parseFromString(
+            await optimized.file("OPS/chapter.xhtml").async("text"),
+            "application/xhtml+xml"
+          );
+          results.push({
+            remove_css,
+            css: await optimized.file("OPS/main.css").async("text"),
+            empty: await optimized.file("OPS/empty imported.css").async("text"),
+            files: Object.keys(optimized.files),
+            opf: await optimized.file("OPS/content.opf").async("text"),
+            attributes: ["dir", "hidden", "role", "aria-label", "data-custom", "data-AmznRemoved-M8"].map((name) =>
+              Boolean(chapter.querySelector("[" + name + "]"))
+            )
+          });
+        }
+        const malformed = '.dead { color:red; } .broken { content: "unterminated }';
+        return {
+          results,
+          malformed,
+          untouched: removeUnusedCssRules(malformed, { classes: new Set(), ids: new Set(), elements: new Set(["p"]) }),
+          ambiguousImport: cssImportHrefs('@import url("an\\escaped.css");')
+        };
+      }, fixture);
+      assert.equal(actual.results.length, 2);
+      for (const result of actual.results) {
+        const expected = result.remove_css
+          ? fixture["main.css"]
+              .replace(".dead {font-size:99px}", "")
+              .replace(".unused::first-letter {initial-letter:3}", "")
+          : fixture["main.css"];
+        assert.equal(result.css, expected);
+        assert.ok(result.attributes.every(Boolean));
+        for (const name of [
+          "chapter styles.css",
+          "root stylesheet.css",
+          "inline stylesheet.css",
+          "empty imported.css"
+        ]) {
+          assert.ok(result.files.includes("OPS/" + name), name);
+        }
+        if (result.remove_css) {
+          assert.equal(result.empty.trim(), "");
+          assert.ok(!result.files.includes("OPS/dead link.css"));
+          assert.ok(!result.files.includes("OPS/orphan.css"));
+          assert.ok(!result.opf.includes("dead%20link.css"));
+        }
+      }
+      assert.deepEqual(actual.untouched, { text: actual.malformed, removedRules: 0 });
+      assert.equal(actual.ambiguousImport, null);
+    } finally {
+      await browser.close();
+    }
+  } finally {
+    await server.close();
+  }
+});

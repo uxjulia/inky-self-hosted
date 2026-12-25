@@ -9,8 +9,9 @@ from pathlib import Path
 PIPELINE_DIR = Path(__file__).resolve().parents[1] / 'app' / 'optimizer' / 'epubkit_pipeline'
 sys.path.insert(0, str(PIPELINE_DIR))
 
-from epub_processor import _tree_shake_css  # noqa: E402
-from html_cleaner import remove_unused_css  # noqa: E402
+from epub_processor import _tree_shake_css
+from css_cleanup import import_hrefs  # noqa: E402
+from html_cleaner import remove_unused_css, remove_embedded_fonts_from_css  # noqa: E402
 
 
 class CssTreeShakeTests(unittest.TestCase):
@@ -41,6 +42,25 @@ class CssTreeShakeTests(unittest.TestCase):
         self.assertIn('[type="toc"]', cleaned)
         self.assertNotIn('p.unused', cleaned)
         self.assertNotIn('#missing', cleaned)
+
+    def test_live_declarations_are_not_reserialized(self):
+        css = (
+            '/* header */ @font-face {font-family: Test; src:url("book.ttf")} '
+            '.Live {initial-letter:3;content:"} /* literal */";white-space:break-spaces} '
+            '.dead {color:red}'
+        )
+        clean, removed = remove_unused_css(css, {'live'}, set(), {'p'})
+        self.assertEqual(removed, 1)
+        self.assertEqual(clean, css.replace('.dead {color:red}', ''))
+        clean, removed = remove_embedded_fonts_from_css(clean)
+        self.assertEqual(removed, 1)
+        self.assertIn('.Live {initial-letter:3;content:"} /* literal */";white-space:break-spaces}', clean)
+
+    def test_ambiguous_css_remains_untouched(self):
+        css = '.dead { color:red; } .broken { content: "unterminated }'
+        self.assertEqual(remove_unused_css(css, set(), set(), {'p'}), (css, 0))
+        self.assertIsNone(import_hrefs(r'@import url("an\escaped.css");'))
+        self.assertEqual(import_hrefs('@import url("a (copy); 2.css") screen;'), ['a (copy); 2.css'])
 
     def test_tree_shake_removes_dead_rules_and_empty_stylesheets(self):
         opf_path = self.tmpdir / 'OEBPS' / 'content.opf'

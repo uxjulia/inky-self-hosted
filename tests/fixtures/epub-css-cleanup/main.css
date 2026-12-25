@@ -1,0 +1,14 @@
+@import "chapter styles.css" screen;
+@import url('empty imported.css');
+@import url("/OPS/root stylesheet.css");
+.Heading { text-align:center; }
+#CHAPTER {margin-top:2em}
+.глава {text-indent:1em}
+.café {font-size:1.2em}
+p.drop::first-letter {float:left;initial-letter:3}
+.live {font-variant-caps:small-caps;white-space:break-spaces;break-before:page;direction:rtl;background-color:gray;border:1px solid black; content:"literal } /* text */"}
+.live:not(.unknown) {font-size:1.1em}
+.live[data-name=".missing"] {padding:1em}
+.caf\e9 {margin-top: 1em}
+.dead {font-size:99px}
+.unused::first-letter {initial-letter:3}

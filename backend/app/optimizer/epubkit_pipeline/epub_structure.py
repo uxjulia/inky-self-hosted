@@ -998,7 +998,7 @@ def update_opf_remove_fonts(opf_path: str, font_files: list[str]) -> int:
     return removed
 
 
-def remove_css_files_from_opf(opf_path: str, css_files: list[str]) -> int:
+def remove_css_files_from_opf(opf_path: str, css_files: list[str], epub_root: str | None = None) -> int:
     """Remove specific CSS stylesheet entries from the OPF manifest."""
     tree = etree.parse(opf_path)
     root = tree.getroot()
@@ -1018,12 +1018,18 @@ def remove_css_files_from_opf(opf_path: str, css_files: list[str]) -> int:
     for item in manifest:
         if not _is_element(item):
             continue
-        href = unquote(item.get('href', '').split('#')[0])
+        href = unquote(re.split(r'[?#]', item.get('href', ''), maxsplit=1)[0])
         media_type = item.get('media-type', '').lower()
         if media_type != 'text/css' and not href.lower().endswith('.css'):
             continue
 
-        item_path = os.path.normcase(os.path.abspath(os.path.normpath(opf_dir / href)))
+        if href.startswith('/'):
+            if epub_root is None or href.startswith('//'):
+                continue
+            item_path = Path(epub_root) / href.lstrip('/')
+        else:
+            item_path = opf_dir / href
+        item_path = os.path.normcase(os.path.abspath(os.path.normpath(item_path)))
         if item_path in css_targets:
             to_remove.append(item)
 
