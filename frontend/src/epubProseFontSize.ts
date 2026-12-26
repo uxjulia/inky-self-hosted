@@ -21,25 +21,32 @@ function hasSpecialContext(element: Element) {
 
 const standaloneRunTags = new Set(["b", "strong", "em", "i", "small", "samp", "q"]);
 
-function isStandaloneStyledRun(paragraph: Element): boolean {
+// An isolated styled run is often an inset. A repeated span wrapping most of
+// the prose can instead carry the publisher's body size.
+function proseElements(paragraph: Element): Element[] {
   const text = paragraph.textContent?.trim();
-  if (!text) return false;
-  // A publisher often marks an inset message or excerpt with opaque class
-  // names. A separately styled run covering the entire paragraph is a clue;
-  // an emphasized word or phrase inside prose is not.
+  const elements = [paragraph];
   for (let run = paragraph.firstElementChild; run && run.textContent?.trim() === text; run = run.firstElementChild) {
-    if (standaloneRunTags.has(run.localName)) return true;
-    if (run.localName === "span" && ["class", "id", "style"].some((attr) => run.getAttribute(attr)?.trim()))
-      return true;
+    if (standaloneRunTags.has(run.localName) || hasSpecialContext(run)) return [];
+    if (run.localName !== "span") continue;
+    if (run.getAttribute("class")?.trim() || run.getAttribute("style")?.trim()) elements.push(run);
+    else if (run.hasAttribute("id")) return [];
   }
-  return false;
+  return elements;
+}
+
+function normalizeElement(element: Element) {
+  const style = (element.getAttribute("style") || "").trim();
+  if (style.replace(/;$/, "").endsWith(override)) return;
+  element.setAttribute("style", style ? `${style}${style.endsWith(";") ? "" : ";"} ${override};` : `${override};`);
 }
 
 export function normalizeProseFontSize(doc: Document) {
   // Learn prose styles before changing any inline declarations. Short dialogue
   // may appear before the first long paragraph in a chapter.
-  const prose = new Map<Element, Set<string>>();
-  const candidates = new Map<Element, string>();
+  const totals = new Map<Element, number>();
+  const prose = new Map<Element, Map<string, number>>();
+  const candidates: { parent: Element; elements: Element[]; key: string }[] = [];
   for (const paragraph of doc.querySelectorAll("p")) {
     if (paragraph.namespaceURI !== xhtmlNamespace && paragraph.namespaceURI !== null) continue;
     if (
@@ -56,7 +63,9 @@ export function normalizeProseFontSize(doc: Document) {
         break;
       }
     }
-    if (!inBody || isStandaloneStyledRun(paragraph)) continue;
+    if (!inBody) continue;
+    const elements = proseElements(paragraph);
+    if (!elements.length) continue;
     // Use letters rather than spaces/words so this also works for CJK.
     const text = paragraph.textContent || "";
     let letters = 0;
@@ -66,24 +75,21 @@ export function normalizeProseFontSize(doc: Document) {
     if (!letters) continue;
     const parent = paragraph.parentElement;
     if (!parent) continue;
-    const key = JSON.stringify([
-      paragraph.getAttribute("class")?.trim() || "",
-      paragraph.getAttribute("style")?.trim() || ""
-    ]);
-    candidates.set(paragraph, key);
+    const key = JSON.stringify(elements.map((el) => [
+      el.getAttribute("class")?.trim() || "",
+      el.getAttribute("style")?.trim() || ""
+    ]));
+    candidates.push({ parent, elements, key });
     if (letters >= 55 || (letters >= 24 && /[.!?…。！？।]/u.test(text))) {
-      const styles = prose.get(parent) ?? new Set<string>();
-      styles.add(key);
+      const styles = prose.get(parent) ?? new Map<string, number>();
+      styles.set(key, (styles.get(key) ?? 0) + 1);
       prose.set(parent, styles);
+      totals.set(parent, (totals.get(parent) ?? 0) + 1);
     }
   }
-  for (const [paragraph, key] of candidates) {
-    if (!paragraph.parentElement || !prose.get(paragraph.parentElement)?.has(key)) continue;
-
-    const style = (paragraph.getAttribute("style") || "").trim();
-    if (style.replace(/;$/, "").endsWith(override)) continue;
-    // Override only the selected element, not its shared CSS rule. CrossInk
-    // reads the inline 1em; !important also beats publisher rules in CSS readers.
-    paragraph.setAttribute("style", style ? `${style}${style.endsWith(";") ? "" : ";"} ${override};` : `${override};`);
+  for (const { parent, elements, key } of candidates) {
+    const count = prose.get(parent)?.get(key) ?? 0;
+    if (!count || (elements.length > 1 && (count < 2 || count * 2 <= (totals.get(parent) ?? 0)))) continue;
+    elements.forEach(normalizeElement);
   }
 }

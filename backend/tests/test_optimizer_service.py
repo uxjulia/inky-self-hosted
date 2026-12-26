@@ -149,10 +149,12 @@ class OptimizerServiceTests(unittest.TestCase):
                         archive.writestr(path, data)
                 output, _ = optimize_epub(epub, root / "out", OptimizeRequest(normalize_body_font_size=enabled))
                 with zipfile.ZipFile(output) as archive:
+                    self.assertIn("META-INF/crossink/optimizer-v1.json", archive.namelist())
                     doc = etree.fromstring(archive.read("OEBPS/chapter.xhtml"))
                 styles = {node.get("id"): node.get("style", "") for node in doc.xpath("//*[@id]")}
                 normalized = {id for id, style in styles.items() if "font-size: 1em !important" in style}
-                self.assertEqual(normalized, {"dialogue", "ordinary", "bigger", "cjk"} if enabled and not fixed else set())
+                expected = {"dialogue", "ordinary", "bigger", "cjk", "wrapped-short", "wrapped-one", "wrapped-two"}
+                self.assertEqual(normalized, expected if enabled and not fixed else set())
                 self.assertIn("color: red", styles["bigger"])
                 self.assertEqual(styles["caption"], "font-size: .8em")
 

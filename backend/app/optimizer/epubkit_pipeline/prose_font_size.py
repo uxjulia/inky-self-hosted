@@ -1,6 +1,7 @@
 """Opt-in paragraph sizing for reflowable EPUB spine content."""
 
 import re
+from collections import Counter
 from pathlib import Path
 from urllib.parse import unquote
 
@@ -68,19 +69,21 @@ def prose_spine_paths(opf_path: str) -> set[Path]:
 STANDALONE_RUN_TAGS = {"b", "strong", "em", "i", "small", "samp", "q"}
 
 
-def _is_standalone_styled_run(paragraph):
+def _prose_elements(paragraph):
     text = "".join(paragraph.itertext()).strip()
-    if not text:
-        return False
+    elements = [paragraph]
     run = next((child for child in paragraph if isinstance(child.tag, str)), None)
     while run is not None and "".join(run.itertext()).strip() == text:
         tag = _name(run)
-        if tag in STANDALONE_RUN_TAGS:
-            return True
-        if tag == "span" and any(run.get(attr, "").strip() for attr in ("class", "id", "style")):
-            return True
+        if tag in STANDALONE_RUN_TAGS or _special_context(run):
+            return []
+        if tag == "span":
+            if run.get("class", "").strip() or run.get("style", "").strip():
+                elements.append(run)
+            elif "id" in run.attrib:
+                return []
         run = next((child for child in run if isinstance(child.tag, str)), None)
-    return False
+    return elements
 
 
 def normalize_prose_font_size(source: bytes) -> bytes:
@@ -88,7 +91,8 @@ def normalize_prose_font_size(source: bytes) -> bytes:
         root = etree.fromstring(source, etree.XMLParser(resolve_entities=False, no_network=True))
     except etree.XMLSyntaxError:
         return source
-    prose = set()
+    totals = Counter()
+    prose = Counter()
     candidates = []
     for paragraph in root.iter("p", f"{{{XHTML_NS}}}p"):
         if _special_context(paragraph) or any(_name(child) in EXCLUDED_CHILDREN for child in paragraph.iterdescendants()):
@@ -97,24 +101,31 @@ def normalize_prose_font_size(source: bytes) -> bytes:
             if _name(parent) not in CONTAINERS or _special_context(parent):
                 break
             if _name(parent) == "body":
-                if _is_standalone_styled_run(paragraph):
+                elements = _prose_elements(paragraph)
+                if not elements:
                     break
                 text = "".join(paragraph.itertext())
                 letters = sum(char.isalpha() for char in text)
                 if letters:
-                    key = (paragraph.getparent(), paragraph.get("class", "").strip(), paragraph.get("style", "").strip())
-                    candidates.append((paragraph, key))
+                    styles = tuple((el.get("class", "").strip(), el.get("style", "").strip()) for el in elements)
+                    key = (paragraph.getparent(), styles)
+                    candidates.append((elements, key))
                     if letters >= 55 or (letters >= 24 and re.search(r"[.!?…。！？।]", text)):
-                        prose.add(key)
+                        prose[key] += 1
+                        totals[key[0]] += 1
                 break
-    # Collect first so short dialogue before the first long paragraph matches too.
+    # A styled span must wrap a majority of long prose siblings, never just one inset.
     changed = False
-    for paragraph, key in candidates:
-        style = key[2]
-        if key in prose and not style.removesuffix(";").endswith(OVERRIDE):
-            prefix = (style if style.endswith(";") else style + ";") + " " if style else ""
-            paragraph.set("style", prefix + OVERRIDE + ";")
-            changed = True
+    for elements, key in candidates:
+        count = prose[key]
+        if not count or (len(elements) > 1 and (count < 2 or count * 2 <= totals[key[0]])):
+            continue
+        for element in elements:
+            style = element.get("style", "").strip()
+            if not style.removesuffix(";").endswith(OVERRIDE):
+                prefix = (style if style.endswith(";") else style + ";") + " " if style else ""
+                element.set("style", prefix + OVERRIDE + ";")
+                changed = True
     if not changed:
         return source
     return etree.tostring(root.getroottree(), encoding="utf-8", xml_declaration=True)

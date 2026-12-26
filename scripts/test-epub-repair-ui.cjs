@@ -360,6 +360,7 @@ test("browser optimizer normalizes only opted-in, reflowable prose", { timeout: 
           remove_css: false
         });
         const optimized = await window.JSZip.loadAsync(output.blob);
+        if (!optimized.file("META-INF/crossink/optimizer-v1.json")) throw new Error("Missing Inky optimizer manifest");
         const chapter = await optimized.file("OPS/chapter.xhtml").async("text");
         const doc = new DOMParser().parseFromString(chapter, "application/xhtml+xml");
         const ids = [...doc.querySelectorAll("[id]")]
@@ -375,15 +376,21 @@ test("browser optimizer normalizes only opted-in, reflowable prose", { timeout: 
         document.body.append(iframe);
         await loaded;
         const size = (id) => iframe.contentWindow.getComputedStyle(iframe.contentDocument.getElementById(id)).fontSize;
-        results.push({ ids, prose: size("ordinary"), caption: size("caption"), cssUnchanged: css === stylesheet });
+        results.push({
+          ids, prose: size("ordinary"), caption: size("caption"), wrapped: size("wrapped-short"),
+          cssUnchanged: css === stylesheet
+        });
         iframe.remove();
       }
       return results;
     }, fixture);
     assert.deepEqual(actual, [
-      { ids: [], prose: "14px", caption: "16px", cssUnchanged: true },
-      { ids: ["dialogue", "ordinary", "bigger", "cjk"], prose: "20px", caption: "16px", cssUnchanged: true },
-      { ids: [], prose: "14px", caption: "16px", cssUnchanged: true }
+      { ids: [], prose: "14px", caption: "16px", wrapped: "14px", cssUnchanged: true },
+      {
+        ids: ["dialogue", "ordinary", "bigger", "cjk", "wrapped-short", "wrapped-one", "wrapped-two"],
+        prose: "20px", caption: "16px", wrapped: "20px", cssUnchanged: true
+      },
+      { ids: [], prose: "14px", caption: "16px", wrapped: "14px", cssUnchanged: true }
     ]);
   } finally {
     await browser?.close();
