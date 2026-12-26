@@ -330,7 +330,7 @@ test("browser optimizer normalizes only opted-in, reflowable prose", { timeout: 
       route.fulfill({ contentType: "text/html", body: "<!doctype html><title>Inky prose test</title>" })
     );
     await page.goto(new URL("/prose-test", base).href);
-    const fixture = readFileSync(path.resolve(__dirname, "../tests/fixtures/epub-prose-size.xhtml"), "utf8");
+    const fixture = require("node:fs").readFileSync(path.resolve(__dirname, "../tests/fixtures/epub-prose-size.xhtml"), "utf8");
     const actual = await page.evaluate(async (fixture) => {
       const { optimizeEpubInBrowser } = await import("/src/browserEpubOptimizer.ts");
       const { defaultOptimizerSettings } = await import("/src/appConstants.ts");
@@ -382,7 +382,7 @@ test("browser optimizer normalizes only opted-in, reflowable prose", { timeout: 
     }, fixture);
     assert.deepEqual(actual, [
       { ids: [], prose: "14px", caption: "16px", cssUnchanged: true },
-      { ids: ["ordinary", "bigger", "cjk"], prose: "20px", caption: "16px", cssUnchanged: true },
+      { ids: ["dialogue", "ordinary", "bigger", "cjk"], prose: "20px", caption: "16px", cssUnchanged: true },
       { ids: [], prose: "14px", caption: "16px", cssUnchanged: true }
     ]);
   } finally {

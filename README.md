@@ -109,6 +109,10 @@ INKY_MOUNTED_LIBRARY_DIR=/path/to/books
 ```
 
 When using Docker Compose, this is the host path that Docker mounts at `/library`; leave it blank to use `./library`. The Local Library folder is always read-only. Inky can scan and send supported files from it, but cannot rename, replace, or delete the originals.
+Docker mounts that folder read-only at `/library`. Inky scans `.epub`, `.txt`,
+`.xtc`, `.xtch`, `.bmp`, and `.png` files from there into the Local Library view
+so they can be sent to a device without importing or copying them into Inky
+storage. Only EPUBs are optimized before sending.
 
 ## Deployment Modes
 

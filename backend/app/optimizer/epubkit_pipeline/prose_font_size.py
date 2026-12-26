@@ -88,7 +88,8 @@ def normalize_prose_font_size(source: bytes) -> bytes:
         root = etree.fromstring(source, etree.XMLParser(resolve_entities=False, no_network=True))
     except etree.XMLSyntaxError:
         return source
-    changed = False
+    prose = set()
+    candidates = []
     for paragraph in root.iter("p", f"{{{XHTML_NS}}}p"):
         if _special_context(paragraph) or any(_name(child) in EXCLUDED_CHILDREN for child in paragraph.iterdescendants()):
             continue
@@ -100,13 +101,20 @@ def normalize_prose_font_size(source: bytes) -> bytes:
                     break
                 text = "".join(paragraph.itertext())
                 letters = sum(char.isalpha() for char in text)
-                if letters >= 24 and (letters >= 55 or re.search(r"[.!?…。！？।]", text)):
-                    style = paragraph.get("style", "").strip()
-                    if not style.removesuffix(";").endswith(OVERRIDE):
-                        prefix = (style if style.endswith(";") else style + ";") + " " if style else ""
-                        paragraph.set("style", prefix + OVERRIDE + ";")
-                        changed = True
+                if letters:
+                    key = (paragraph.getparent(), paragraph.get("class", "").strip(), paragraph.get("style", "").strip())
+                    candidates.append((paragraph, key))
+                    if letters >= 55 or (letters >= 24 and re.search(r"[.!?…。！？।]", text)):
+                        prose.add(key)
                 break
+    # Collect first so short dialogue before the first long paragraph matches too.
+    changed = False
+    for paragraph, key in candidates:
+        style = key[2]
+        if key in prose and not style.removesuffix(";").endswith(OVERRIDE):
+            prefix = (style if style.endswith(";") else style + ";") + " " if style else ""
+            paragraph.set("style", prefix + OVERRIDE + ";")
+            changed = True
     if not changed:
         return source
     return etree.tostring(root.getroottree(), encoding="utf-8", xml_declaration=True)

@@ -3,6 +3,7 @@
 <body>
   <section epub:type="chapter">
     <h2 id="heading" style="font-size: 1.5em">A section heading with a deliberately larger size</h2>
+    <p id="dialogue" class="publisher-small">“Yes.”</p>
     <p id="ordinary" class="publisher-small">The first regular paragraph should use the reader’s text size.</p>
     <p id="bigger" style="color: red; font-size: 20pt !important">A larger publisher paragraph is still <em>ordinary prose</em>.</p>
     <p id="cjk" class="publisher-small">這是一段普通的小說正文，應該跟隨閱讀器選定的字體大小。作者的其他排版仍然保留。</p>
@@ -11,9 +12,10 @@
     <p id="verse" style="font-size: .8em">An unmarked stanza should not be treated as prose.<br/>This is another line of verse.</p>
     <p id="credit" class="photoCaption" style="font-size: .8em">This unsemantic caption is long enough to look like a paragraph.</p>
     <figure><figcaption><p id="caption" style="font-size: .8em">This is a long caption that should stay in the original size.</p></figcaption></figure>
-    <div epub:type="footnote"><p id="foot" style="font-size: .8em">A very long explanatory footnote that should keep its original size.</p></div>
+    <div epub:type="footnote"><p class="publisher-small">No.</p><p id="foot" style="font-size: .8em">A very long explanatory footnote that should keep its original size.</p></div>
     <blockquote><p id="quotation" style="font-size: .8em">A longer quotation set off by the publisher from the body copy.</p></blockquote>
     <table><tr><td><p id="table-cell" style="font-size: .8em">Long table cells are not ordinary paragraphs and should retain their styles.</p></td></tr></table>
+    <div class="center"><p id="ending" class="publisher-small">The End</p></div>
   </section>
 </body>
 </html>

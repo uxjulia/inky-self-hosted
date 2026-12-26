@@ -36,6 +36,10 @@ function isStandaloneStyledRun(paragraph: Element): boolean {
 }
 
 export function normalizeProseFontSize(doc: Document) {
+  // Learn prose styles before changing any inline declarations. Short dialogue
+  // may appear before the first long paragraph in a chapter.
+  const prose = new Map<Element, Set<string>>();
+  const candidates = new Map<Element, string>();
   for (const paragraph of doc.querySelectorAll("p")) {
     if (paragraph.namespaceURI !== xhtmlNamespace && paragraph.namespaceURI !== null) continue;
     if (
@@ -59,7 +63,22 @@ export function normalizeProseFontSize(doc: Document) {
     for (const _ of text.matchAll(/\p{L}/gu)) {
       if (++letters === 55) break;
     }
-    if (letters < 24 || (letters < 55 && !/[.!?…。！？।]/u.test(text))) continue;
+    if (!letters) continue;
+    const parent = paragraph.parentElement;
+    if (!parent) continue;
+    const key = JSON.stringify([
+      paragraph.getAttribute("class")?.trim() || "",
+      paragraph.getAttribute("style")?.trim() || ""
+    ]);
+    candidates.set(paragraph, key);
+    if (letters >= 55 || (letters >= 24 && /[.!?…。！？।]/u.test(text))) {
+      const styles = prose.get(parent) ?? new Set<string>();
+      styles.add(key);
+      prose.set(parent, styles);
+    }
+  }
+  for (const [paragraph, key] of candidates) {
+    if (!paragraph.parentElement || !prose.get(paragraph.parentElement)?.has(key)) continue;
 
     const style = (paragraph.getAttribute("style") || "").trim();
     if (style.replace(/;$/, "").endsWith(override)) continue;
