@@ -1,3 +1,4 @@
+import json
 import sys
 import tempfile
 import unittest
@@ -132,9 +133,9 @@ class OptimizerServiceTests(unittest.TestCase):
             with zipfile.ZipFile(output) as archive:
                 self.assertEqual(archive.read("OEBPS/chapter.xhtml").decode(), f"<html><body>{chapter}</body></html>")
 
-    def test_prose_font_size_is_opt_in_and_skips_special_and_fixed_layout(self):
+    def test_prose_font_size_defaults_on_and_respects_opt_out_and_fixed_layout(self):
         fixture = (Path(__file__).resolve().parents[2] / "tests/fixtures/epub-prose-size.xhtml").read_bytes()
-        for enabled, fixed in ((False, False), (True, False), (True, True)):
+        for enabled, fixed in ((None, False), (False, False), (True, False), (True, True)):
             with self.subTest(enabled=enabled, fixed=fixed), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 epub = root / "source.epub"
@@ -147,14 +148,16 @@ class OptimizerServiceTests(unittest.TestCase):
                 with zipfile.ZipFile(epub, "w") as archive:
                     for path, data in files.items():
                         archive.writestr(path, data)
-                output, _ = optimize_epub(epub, root / "out", OptimizeRequest(normalize_body_font_size=enabled))
+                request = OptimizeRequest() if enabled is None else OptimizeRequest(normalize_body_font_size=enabled)
+                output, _ = optimize_epub(epub, root / "out", request)
                 with zipfile.ZipFile(output) as archive:
-                    self.assertIn("META-INF/crossink/optimizer-v1.json", archive.namelist())
+                    manifest = json.loads(archive.read("META-INF/crossink/optimizer-v1.json"))
+                    self.assertIs(manifest["features"]["normalizeBodyFontSize"], enabled is not False)
                     doc = etree.fromstring(archive.read("OEBPS/chapter.xhtml"))
                 styles = {node.get("id"): node.get("style", "") for node in doc.xpath("//*[@id]")}
                 normalized = {id for id, style in styles.items() if "font-size: 1em !important" in style}
                 expected = {"dialogue", "ordinary", "bigger", "cjk", "wrapped-short", "wrapped-one", "wrapped-two"}
-                self.assertEqual(normalized, expected if enabled and not fixed else set())
+                self.assertEqual(normalized, expected if enabled is not False and not fixed else set())
                 self.assertIn("color: red", styles["bigger"])
                 self.assertEqual(styles["caption"], "font-size: .8em")
 

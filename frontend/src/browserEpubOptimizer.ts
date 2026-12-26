@@ -1,3 +1,4 @@
+import { defaultOptimizerSettings } from "./appConstants";
 import { normalizeProseFontSize } from "./epubProseFontSize";
 import JSZip from "jszip";
 import { cssImportHrefs, removeUnusedCssRules } from "./epubCssCleanup";
@@ -110,7 +111,8 @@ export async function optimizeEpubInBrowser(
   if (!opfPath || !opfText) {
     throw new Error("Could not find the EPUB package document.");
   }
-  const prosePaths = settings.normalize_body_font_size ? parseProseSpinePaths(opfText, opfPath) : new Set<string>();
+  const normalizeBody = settings.normalize_body_font_size ?? defaultOptimizerSettings.normalize_body_font_size;
+  const prosePaths = normalizeBody ? parseProseSpinePaths(opfText, opfPath) : new Set<string>();
   const coverPath = settings.preserve_cover_color ? findCoverPath(opfText, opfPath) : null;
 
   const mimetype = zip.file("mimetype");
@@ -269,7 +271,7 @@ export async function optimizeEpubInBrowser(
       createFolders: false
     });
   }
-  out.file(crossInkOptimizerManifestPath, JSON.stringify(buildOptimizerManifest(device, settings, cssWasTreeShaken)), {
+  out.file(crossInkOptimizerManifestPath, JSON.stringify(buildOptimizerManifest(device, settings, cssWasTreeShaken, normalizeBody)), {
     compression: "DEFLATE",
     compressionOptions: { level: 8 },
     createFolders: false
@@ -1300,7 +1302,8 @@ function countWords(text: string) {
 function buildOptimizerManifest(
   device: BrowserOptimizeDevice,
   settings: BrowserOptimizerSettings,
-  cssWasTreeShaken: boolean
+  cssWasTreeShaken: boolean,
+  normalizeBodyFontSize: boolean
 ) {
   const profile = deviceTargetDefinition(device).profile;
   return {
@@ -1314,6 +1317,7 @@ function buildOptimizerManifest(
     },
     features: {
       htmlNormalized: settings.text_cleanup,
+      normalizeBodyFontSize,
       cssFlattened: false,
       cssRemoved: cssWasTreeShaken,
       fontsRemoved: settings.remove_fonts,

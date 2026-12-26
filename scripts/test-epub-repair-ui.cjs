@@ -313,7 +313,7 @@ test("CSS cleanup retains live selectors, imports, and document semantics", { ti
   }
 });
 
-test("browser optimizer normalizes only opted-in, reflowable prose", { timeout: 30000 }, async () => {
+test("browser optimizer defaults to normalizing reflowable prose and preserves opt-outs", { timeout: 30000 }, async () => {
   const root = path.resolve(__dirname, "../frontend");
   const localRequire = createRequire(path.join(root, "package.json"));
   const vite = await import(
@@ -330,6 +330,12 @@ test("browser optimizer normalizes only opted-in, reflowable prose", { timeout: 
       route.fulfill({ contentType: "text/html", body: "<!doctype html><title>Inky prose test</title>" })
     );
     await page.goto(new URL("/prose-test", base).href);
+    const choices = await page.evaluate(async () => {
+      const { normalizeOptimizerSettings } = await import("/src/appUtils.tsx");
+      return [null, { quality: 80 }, { normalize_body_font_size: false }, { normalize_body_font_size: true }]
+        .map((saved) => normalizeOptimizerSettings(saved).normalize_body_font_size);
+    });
+    assert.deepEqual(choices, [true, true, false, true]);
     const fixture = require("node:fs").readFileSync(path.resolve(__dirname, "../tests/fixtures/epub-prose-size.xhtml"), "utf8");
     const actual = await page.evaluate(async (fixture) => {
       const { optimizeEpubInBrowser } = await import("/src/browserEpubOptimizer.ts");
@@ -338,7 +344,7 @@ test("browser optimizer normalizes only opted-in, reflowable prose", { timeout: 
       const results = [];
       for (const [enabled, fixed] of [
         [false, false],
-        [true, false],
+        [undefined, false],
         [true, true]
       ]) {
         const zip = new window.JSZip();
@@ -360,7 +366,8 @@ test("browser optimizer normalizes only opted-in, reflowable prose", { timeout: 
           remove_css: false
         });
         const optimized = await window.JSZip.loadAsync(output.blob);
-        if (!optimized.file("META-INF/crossink/optimizer-v1.json")) throw new Error("Missing Inky optimizer manifest");
+        const manifest = JSON.parse(await optimized.file("META-INF/crossink/optimizer-v1.json").async("text"));
+        if (manifest.features.normalizeBodyFontSize !== (enabled ?? true)) throw new Error("Wrong sizing preference");
         const chapter = await optimized.file("OPS/chapter.xhtml").async("text");
         const doc = new DOMParser().parseFromString(chapter, "application/xhtml+xml");
         const ids = [...doc.querySelectorAll("[id]")]

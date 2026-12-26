@@ -1,4 +1,4 @@
-"""Opt-in paragraph sizing for reflowable EPUB spine content."""
+"""Paragraph sizing for reflowable EPUB spine content."""
 
 import re
 from collections import Counter

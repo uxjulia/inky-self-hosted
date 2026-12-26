@@ -21,11 +21,11 @@ try {
   ]);
   const require = createRequire(import.meta.url);
   const { resolveRemoveFonts, readRemoveFontsPreference } = require(path.join(temporary, "optimizerFontPreference.js"));
-  const { DEVICE_TARGET_OPTIONS, deviceTargetDefinition, isDeviceTarget } = require(
+  const { DEVICE_TARGETS, deviceTargetDefinition, isDeviceTarget } = require(
     path.join(temporary, "deviceTargets.js")
   );
 
-  assert.deepEqual(Object.fromEntries(DEVICE_TARGET_OPTIONS.map(({ id }) => [id, resolveRemoveFonts(id, null)])), {
+  assert.deepEqual(Object.fromEntries(Object.values(DEVICE_TARGETS).map(({ id }) => [id, resolveRemoveFonts(id, null)])), {
     x3: true,
     x4: true,
     "x4-pro": false,
@@ -42,7 +42,7 @@ try {
     const saved = JSON.parse(JSON.stringify({ remove_fonts: preference, font_preference_version: 1 }));
     assert.equal(readRemoveFontsPreference(saved), preference);
     if (preference !== null) {
-      for (const { id } of DEVICE_TARGET_OPTIONS) assert.equal(resolveRemoveFonts(id, preference), preference);
+      for (const { id } of Object.values(DEVICE_TARGETS)) assert.equal(resolveRemoveFonts(id, preference), preference);
     }
   }
   assert.equal(readRemoveFontsPreference({ remove_fonts: false }), false);

@@ -31,7 +31,7 @@ export const defaultOptimizerSettings: OptimizerSettings = {
   section_split_byte_threshold: 32768,
   section_split_hard_byte_limit: 49152,
   remove_fonts: true,
-  normalize_body_font_size: false,
+  normalize_body_font_size: true,
   remove_css: true,
   text_cleanup: true
 };

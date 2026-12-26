@@ -63,7 +63,7 @@ class ProcessingOptions:
     target_device: str = 'xteink-x4'
     eink_quantize: bool = True  # 4-level grayscale for SSD1677
     remove_fonts: bool = True
-    normalize_body_font_size: bool = False
+    normalize_body_font_size: bool = True
     remove_unused_css: bool = True
     light_novel_mode: bool = False
     light_novel_rotate_left: bool = True
@@ -710,6 +710,7 @@ def process_epub(input_path: str, output_path: str,
             image_cache_entries,
             {
                 'htmlNormalized': True,
+                'normalizeBodyFontSize': options.normalize_body_font_size,
                 'cssFlattened': False,
                 'xLocations': True,
                 'prebuiltPxc': bool(image_cache_entries),

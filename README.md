@@ -230,11 +230,16 @@ preparation works without needing root access to the Python image.
 
 ### Normalize Body Text Size
 
-This opt-in setting in **EPUB Optimizer Settings** makes ordinary paragraphs
+This setting is on by default for every device. Turn it off in **EPUB Optimizer Settings**
+to keep publisher sizing. Inky respects saved choices. When enabled, ordinary paragraphs
 inherit the book’s body text size instead of using their own publisher sizing.
 It leaves shared stylesheets alone and skips recognizable captions, notes,
-verse, and other special formatting. Short or ambiguous paragraphs may be
-left as written. This changes only the optimized copy.
+verse, and other special formatting. Short dialogue follows longer paragraphs in the
+same container when their class and inline style match. Other short paragraphs
+keep their original sizing. If a publisher wraps most prose paragraphs in the
+same styled span, Inky adjusts that span too. This changes only the optimized copy.
+Inky records your choice in the EPUB so compatible CrossInk readers can respect it
+without measuring the book again.
 
 ## Downloads and Dictionary Tools
 
