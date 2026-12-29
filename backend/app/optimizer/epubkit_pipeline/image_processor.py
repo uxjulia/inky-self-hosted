@@ -12,9 +12,9 @@ X4 specs (SSD1677 controller):
 import gzip
 import io
 try:
-    from .pxc_transport import encode_pxc2
+    from .pxc_transport import encode_pxc2, supports_pxc_dimensions
 except ImportError:  # CLI also imports the pipeline as top-level modules.
-    from pxc_transport import encode_pxc2
+    from pxc_transport import encode_pxc2, supports_pxc_dimensions
 import struct
 from pathlib import Path
 from dataclasses import dataclass
@@ -123,10 +123,14 @@ def _rasterize_svg_to_png(image_bytes: bytes, filename: str, source_path: Option
     return cairosvg.svg2png(**render_args)
 
 
-def build_crossink_pxc_bytes(image_bytes: bytes) -> tuple[bytes, int, int]:
+def build_crossink_pxc_bytes(image_bytes: bytes) -> tuple[Optional[bytes], int, int]:
     """Build CrossInk's 2-bit pixel cache: LE width/height, then 4 pixels per byte."""
-    img = Image.open(io.BytesIO(image_bytes)).convert('L')
-    width, height = img.size
+    with Image.open(io.BytesIO(image_bytes)) as source:
+        width, height = source.size
+        # The EPUB can carry a larger JPEG even when the firmware cannot use a PXC sidecar.
+        if not supports_pxc_dimensions(width, height):
+            return None, width, height
+        img = source.convert('L')
     pixels = img.load()
     packed = bytearray(4 + ((width + 3) // 4) * height)
     struct.pack_into('<HH', packed, 0, width, height)
@@ -291,16 +295,18 @@ def process_image(image_bytes: bytes, filename: str, options: ImageOptions = Non
 
         orig_w, orig_h = current_img.size
 
-        # Enforce 1024x1024 hard limit (X4 JPEG spec)
-        if orig_w > MAX_IMAGE_DIMENSION or orig_h > MAX_IMAGE_DIMENSION:
-            current_img.thumbnail((MAX_IMAGE_DIMENSION, MAX_IMAGE_DIMENSION),
+        # Keep the legacy clamp unless the device profile explicitly requests a larger axis.
+        clamp_width = max(MAX_IMAGE_DIMENSION, options.max_width)
+        clamp_height = max(MAX_IMAGE_DIMENSION, options.max_height)
+        if orig_w > clamp_width or orig_h > clamp_height:
+            current_img.thumbnail((clamp_width, clamp_height),
                                   Image.Resampling.LANCZOS)
             clamped_w, clamped_h = current_img.size
             details_parts.append(f"clamped {orig_w}x{orig_h}→{clamped_w}x{clamped_h}")
             orig_w, orig_h = clamped_w, clamped_h
             resized_for_device = True
 
-        # Resize to fit X4 screen
+        # Resize to fit the device profile
         if orig_w > options.max_width or orig_h > options.max_height:
             current_img.thumbnail((options.max_width, options.max_height),
                                   Image.Resampling.LANCZOS)

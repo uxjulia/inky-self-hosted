@@ -3,8 +3,10 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { DragEvent, FormEvent, KeyboardEvent } from "react";
 import { optimizeEpubInBrowser } from "./browserEpubOptimizer";
 import { createClientId } from "./clientId";
+import { apiErrorMessage } from "./apiErrors";
 import { probeStandaloneDevice, sendBlobToDevice } from "./deviceTransfer";
-import { deviceTargetDefinition } from "./deviceTargets";
+import { deviceTargetDefinition, isDeviceTarget } from "./deviceTargets";
+import { readRemoveFontsPreference, resolveRemoveFonts, type OptimizerPreferences } from "./optimizerFontPreference";
 import { HelpPage } from "./HelpPage";
 import {
   isSerialTransferCanceled,
@@ -88,11 +90,14 @@ import {
   sourceTypeShortLabel,
   standaloneRecordToLibraryItem
 } from "./appUtils";
+import { AppTabs, type AppTab } from "./components/AppTabs";
 import { BrowsePanel } from "./components/BrowsePanel";
 import { DictionaryToolsPanel } from "./components/DictionaryToolsPanel";
+import { ProgressSyncPanel } from "./components/ProgressSyncPanel";
 import { DevicePanel } from "./components/DevicePanel";
 import { FlashToolsPanel } from "./components/FlashToolsPanel";
 import { FontDownloadsPanel } from "./components/FontDownloadsPanel";
+import { LanguageToolsPanel } from "./components/LanguageToolsPanel";
 import { OptimizerSettingsModal } from "./components/OptimizerSettingsModal";
 import { SourcePanel } from "./components/SourcePanel";
 
@@ -110,7 +115,6 @@ const canUseFlashTools = !isHostedApp;
 const browsePageSize = 25;
 const defaultDeviceHost = isSelfHostedBrowser ? "" : "crosspoint.local";
 const deviceHostPlaceholder = isSelfHostedBrowser ? "192.168." : "crosspoint.local";
-type AppTab = "epub" | "dictionary" | "downloads" | "flash";
 
 export default function App() {
   const libraryLoadSeq = useRef(0);
@@ -150,7 +154,11 @@ export default function App() {
   const [destinationPath, setDestinationPath] = useState("/");
   const [device, setDevice] = useState<DeviceTarget>(() => getInitialDevice());
   const [transferMode, setTransferMode] = useState<TransferMode>(() => getInitialTransferMode());
-  const [optimizerSettings, setOptimizerSettings] = useState<OptimizerSettings>(() => getInitialOptimizerSettings());
+  const [optimizerPreferences, setOptimizerPreferences] = useState<OptimizerPreferences>(getInitialOptimizerPreferences);
+  const optimizerSettings: OptimizerSettings = {
+    ...optimizerPreferences,
+    remove_fonts: resolveRemoveFonts(device, optimizerPreferences.remove_fonts)
+  };
   const [qualityDraft, setQualityDraft] = useState(() => String(optimizerSettings.quality));
   const [contrastFactorDraft, setContrastFactorDraft] = useState(() => String(optimizerSettings.contrast_factor));
   const [referencePageCharactersDraft, setReferencePageCharactersDraft] = useState(() =>
@@ -342,8 +350,11 @@ export default function App() {
   }, [theme]);
 
   useEffect(() => {
-    window.localStorage.setItem(optimizerSettingsStorageKey, JSON.stringify(optimizerSettings));
-  }, [optimizerSettings]);
+    window.localStorage.setItem(
+      optimizerSettingsStorageKey,
+      JSON.stringify({ ...optimizerPreferences, font_preference_version: 1 })
+    );
+  }, [optimizerPreferences]);
 
   useEffect(() => {
     window.localStorage.setItem(deviceStorageKey, device);
@@ -797,7 +808,7 @@ export default function App() {
   }
 
   function updateOptimizerSetting<K extends keyof OptimizerSettings>(key: K, value: OptimizerSettings[K]) {
-    setOptimizerSettings((current) => ({ ...current, [key]: value }));
+    setOptimizerPreferences((current) => ({ ...current, [key]: value }));
   }
 
   function updateQualityFromSlider(value: string) {
@@ -872,14 +883,14 @@ export default function App() {
   }
 
   function resetOptimizerSettings() {
-    setOptimizerSettings(defaultOptimizerSettings);
+    setOptimizerPreferences({ ...defaultOptimizerSettings, remove_fonts: null });
     setQualityDraft(String(defaultOptimizerSettings.quality));
     setContrastFactorDraft(String(defaultOptimizerSettings.contrast_factor));
     setReferencePageCharactersDraft(String(defaultOptimizerSettings.characters_per_reference_page));
   }
 
   function resetFilenameRenderFields() {
-    setOptimizerSettings((current) => ({
+    setOptimizerPreferences((current) => ({
       ...current,
       filename_render_first: defaultOptimizerSettings.filename_render_first,
       filename_render_second: defaultOptimizerSettings.filename_render_second
@@ -887,7 +898,7 @@ export default function App() {
   }
 
   function swapFilenameRenderFields() {
-    setOptimizerSettings((current) => ({
+    setOptimizerPreferences((current) => ({
       ...current,
       filename_render_first: current.filename_render_second,
       filename_render_second: current.filename_render_first
@@ -1567,8 +1578,13 @@ export default function App() {
               method: "POST",
               body: JSON.stringify({ device_url: resolvedDeviceUrl })
             });
-      if (transferMode === "usb" && status.device_id === "x4-pro") {
-        setDevice("x4");
+      if (
+        transferMode === "usb" &&
+        (status.device_id === "x4-pro" ||
+          status.device_id === "x4-classic" ||
+          status.device_id === "metalio-eink4-plus")
+      ) {
+        setDevice(status.device_id);
       }
       setDeviceStatus(
         `Successfully connected to: ${status.device || "Device"} at ${transferMode === "usb" ? "USB" : status.ip || resolvedDeviceUrl}`
@@ -1642,13 +1658,17 @@ export default function App() {
 
   function openAppTab(tab: AppTab) {
     const hash =
-      tab === "dictionary"
-        ? "#dictionary-tools"
-        : tab === "downloads"
-          ? "#downloads"
-          : tab === "flash"
-            ? "#flash-tools"
-            : "#epub-optimizer";
+      tab === "language"
+        ? "#language-tools"
+        : tab === "sync"
+          ? "#progress-sync"
+          : tab === "dictionary"
+            ? "#dictionary-tools"
+            : tab === "downloads"
+              ? "#downloads"
+              : tab === "flash"
+                ? "#flash-tools"
+                : "#epub-optimizer";
     if (window.location.hash !== hash) {
       window.location.hash = hash;
     }
@@ -1746,56 +1766,12 @@ export default function App() {
       </header>
 
       {view === "app" && showAppTabs && (
-        <nav className="app-tabs" role="tablist" aria-label="Inky tools">
-          <button
-            id="epub-optimizer-tab"
-            type="button"
-            role="tab"
-            aria-selected={activeAppTab === "epub"}
-            aria-controls="epub-optimizer-panel"
-            className={activeAppTab === "epub" ? "active" : ""}
-            onClick={() => openAppTab("epub")}
-          >
-            EPUB Optimizer
-          </button>
-          {canPrepareDictionaries && (
-            <button
-              id="dictionary-tools-tab"
-              type="button"
-              role="tab"
-              aria-selected={activeAppTab === "dictionary"}
-              aria-controls="dictionary-tools-panel"
-              className={activeAppTab === "dictionary" ? "active" : ""}
-              onClick={() => openAppTab("dictionary")}
-            >
-              Dictionary Tools
-            </button>
-          )}
-          <button
-            id="downloads-tab"
-            type="button"
-            role="tab"
-            aria-selected={activeAppTab === "downloads"}
-            aria-controls="downloads-panel"
-            className={activeAppTab === "downloads" ? "active" : ""}
-            onClick={() => openAppTab("downloads")}
-          >
-            Downloads
-          </button>
-          {canUseFlashTools && (
-            <button
-              id="flash-tools-tab"
-              type="button"
-              role="tab"
-              aria-selected={activeAppTab === "flash"}
-              aria-controls="flash-tools-panel"
-              className={activeAppTab === "flash" ? "active" : ""}
-              onClick={() => openAppTab("flash")}
-            >
-              Flash Tools
-            </button>
-          )}
-        </nav>
+        <AppTabs
+          activeTab={activeAppTab}
+          canPrepareDictionaries={canPrepareDictionaries}
+          canUseFlashTools={canUseFlashTools}
+          onSelect={openAppTab}
+        />
       )}
 
       {view === "help" ? (
@@ -1816,10 +1792,14 @@ export default function App() {
           onPrepareDictionaryZip={prepareDictionaryZip}
           onDownloadPreparedDictionaryFile={downloadPreparedDictionaryFile}
         />
+      ) : activeAppTab === "sync" ? (
+        <ProgressSyncPanel />
+      ) : activeAppTab === "language" ? (
+        <LanguageToolsPanel apiFetch={apiFetch} canFetchReleaseCandidate={!standaloneMode} />
       ) : activeAppTab === "flash" && canUseFlashTools ? (
         <FlashToolsPanel />
       ) : activeAppTab === "downloads" ? (
-        <FontDownloadsPanel apiFetch={apiFetch} />
+        <FontDownloadsPanel apiFetch={apiFetch} canPrepareUiFont={!standaloneMode} />
       ) : (
         <section
           className="layout"
@@ -2091,7 +2071,7 @@ function getInitialTheme(): Theme {
 
 function getInitialDevice(): DeviceTarget {
   const stored = window.localStorage.getItem(deviceStorageKey);
-  return stored === "x3" || stored === "x4" || stored === "sticky" ? stored : "x4";
+  return isDeviceTarget(stored) ? stored : "x4";
 }
 
 function getInitialTransferMode(): TransferMode {
@@ -2118,19 +2098,21 @@ function getInitialView(): AppView {
 }
 
 function getInitialAppTab(): AppTab {
+  if (window.location.hash === "#progress-sync") return "sync";
+  if (window.location.hash === "#language-tools") return "language";
   if (window.location.hash === "#dictionary-tools") return "dictionary";
   if (window.location.hash === "#downloads" || window.location.hash === "#font-downloads") return "downloads";
   if (canUseFlashTools && window.location.hash === "#flash-tools") return "flash";
   return "epub";
 }
 
-function getInitialOptimizerSettings(): OptimizerSettings {
+function getInitialOptimizerPreferences(): OptimizerPreferences {
   const stored = window.localStorage.getItem(optimizerSettingsStorageKey);
-  if (!stored) return defaultOptimizerSettings;
   try {
-    return normalizeOptimizerSettings(JSON.parse(stored));
+    const data: unknown = stored ? JSON.parse(stored) : null;
+    return { ...normalizeOptimizerSettings(data), remove_fonts: readRemoveFontsPreference(data) };
   } catch {
-    return defaultOptimizerSettings;
+    return { ...defaultOptimizerSettings, remove_fonts: null };
   }
 }
 
@@ -2220,8 +2202,7 @@ async function api<T = unknown>(path: string, init: RequestInit & { rawBody?: bo
     window.sessionStorage.removeItem(authStorageKey);
   }
   if (!response.ok) {
-    const text = await response.text();
-    throw new Error(text || response.statusText);
+    throw new Error(await apiErrorMessage(response));
   }
   const contentType = response.headers.get("content-type") || "";
   if (contentType.includes("application/json")) {
@@ -2239,8 +2220,7 @@ async function apiFetch(path: string, init: RequestInit = {}) {
     window.sessionStorage.removeItem(authStorageKey);
   }
   if (!response.ok) {
-    const text = await response.text();
-    throw new Error(text || response.statusText);
+    throw new Error(await apiErrorMessage(response));
   }
   return response;
 }
@@ -2248,8 +2228,7 @@ async function apiFetch(path: string, init: RequestInit = {}) {
 async function publicApi<T = unknown>(path: string): Promise<T> {
   const response = await fetch(`${getApiBaseUrl()}${path}`);
   if (!response.ok) {
-    const text = await response.text();
-    throw new Error(text || response.statusText);
+    throw new Error(await apiErrorMessage(response));
   }
   return response.json();
 }

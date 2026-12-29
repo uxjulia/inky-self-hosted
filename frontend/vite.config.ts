@@ -9,6 +9,7 @@ export default defineConfig(({ mode }) => {
   const apiProxyTarget =
     process.env.VITE_API_PROXY_TARGET || env.VITE_API_PROXY_TARGET || `http://localhost:${apiPort}`;
   const buildVersion = formatBuildVersion(new Date());
+  const ngrok = process.env.VITE_NGROK_URL || env.VITE_NGROK_URL || "";
 
   return {
     base: "./",
@@ -18,6 +19,7 @@ export default defineConfig(({ mode }) => {
     envDir,
     plugins: [react()],
     server: {
+      allowedHosts: [`${ngrok}`],
       port: 5173,
       proxy: {
         "/api": apiProxyTarget

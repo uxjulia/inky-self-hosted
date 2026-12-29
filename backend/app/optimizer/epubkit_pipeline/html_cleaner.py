@@ -8,11 +8,8 @@ from pathlib import Path
 from typing import Optional
 
 from lxml import etree
-import cssutils
-import logging
-
-# Suppress cssutils noisy logging
-cssutils.log.setLevel(logging.CRITICAL)
+from css_cleanup import prune_unused_rules, selector_matches_used, remove_font_faces
+from xml.sax.saxutils import escape
 
 XHTML_NS = 'http://www.w3.org/1999/xhtml'
 FONT_EXTENSIONS = {'.ttf', '.otf', '.woff', '.woff2', '.eot'}
@@ -29,33 +26,81 @@ OCEAN_OF_PDF_URL_RE = re.compile(
 OCEAN_OF_PDF_TEXT_RE = re.compile(r'^oceanofpdf(?:com)?$', re.IGNORECASE)
 
 
+# Like CrossInk's browser repair, do not attempt HTML recovery on markup
+# whose meaning depends on XML-only or special HTML parsing rules.
+_UNSAFE_HTML_RECOVERY = re.compile(
+    rb'<\?(?!xml\s)|<!doctype[^>]*\[|</?(?:script|plaintext|frameset|noscript|select|form|template|svg|math)\b',
+    re.IGNORECASE,
+)
+_UNCLOSED_COMMENT_OR_CDATA = re.compile(rb'<!--(?:(?!\-\->)[\s\S])*\Z|<!\[CDATA\[(?:(?!\]\]>)[\s\S])*\Z')
+_RAW_HTML = re.compile(rb'<(title|textarea|style|xmp|iframe|noembed|noframes)\b[^>]*>', re.IGNORECASE)
+_CDATA = re.compile(r'<!\[CDATA\[(.*?)\]\]>', re.DOTALL)
+_XML_SELF_CLOSING_RAW = re.compile(
+    rb'<(title|textarea|style|xmp|iframe|noembed|noframes)(\s+(?:"[^"]*"|\'[^\']*\'|[^>"\'])*?)?\s*/>',
+    re.IGNORECASE,
+)
+
+
 def repair_html(html_bytes: bytes) -> bytes:
-    """
-    Repair malformed HTML/XHTML using lxml's recovery parser.
-    Returns well-formed XHTML bytes.
-    """
-    # Try parsing as proper XML first
+    """Recover common malformed chapter markup only if it yields strict XHTML."""
     try:
-        tree = etree.fromstring(html_bytes)
-        # Already valid - just re-serialize cleanly
-        return etree.tostring(tree, encoding='unicode', pretty_print=True).encode('utf-8')
+        etree.fromstring(html_bytes, etree.XMLParser(resolve_entities=False, no_network=True))
+        return html_bytes
     except etree.XMLSyntaxError:
         pass
 
-    # Fall back to HTML parser with recovery
-    parser = etree.HTMLParser(recover=True, encoding='utf-8')
+    if _UNSAFE_HTML_RECOVERY.search(html_bytes) or _UNCLOSED_COMMENT_OR_CDATA.search(html_bytes):
+        return html_bytes
+
+    source = _XML_SELF_CLOSING_RAW.sub(lambda m: b'<%s%s></%s>' % (m[1], m[2] or b'', m[1]), html_bytes)
+    for opening in _RAW_HTML.finditer(source):
+        if not re.search(rb'</' + opening[1] + rb'\s*>', source[opening.end():], re.IGNORECASE):
+            return html_bytes
+
+    # lxml's HTML serializer emits bare void elements. Serialize the recovered
+    # DOM in XML mode and keep declared prefixes (e.g. epub:type) intact.
+    declared = re.match(rb'\s*<\?xml\s[^?]*?encoding\s*=\s*(["\'])([^"\']+)\1', source, re.IGNORECASE)
+    encoding = declared[2].decode('ascii', 'ignore') if declared else 'utf-8'
     try:
-        tree = etree.fromstring(html_bytes, parser)
-    except Exception:
-        # Completely broken - return as-is
-        return html_bytes
+        # Decode before recovery so an unknown or lossy legacy encoding cannot
+        # silently replace original chapter text.
+        decoded = source.decode(encoding)
+        decoded = re.sub(r'^\ufeff?\s*<\?xml\s[^?]*\?>', '', decoded, count=1)
+        # HTML recovery does not understand XML CDATA. Shield its literal
+        # text until after parsing, including payloads inside stylesheet tags.
+        marker = 'INKY_CDATA_'
+        while marker in decoded:
+            marker += '_'
+        payloads = []
 
-    if tree is None:
-        return html_bytes
+        def protect_cdata(match):
+            token = f'{marker}{len(payloads)}_END'
+            payloads.append((token, match[1]))
+            return token
 
-    # Re-serialize as XHTML
-    result = etree.tostring(tree, encoding='unicode', pretty_print=True, method='html')
-    return result.encode('utf-8')
+        protected = _CDATA.sub(protect_cdata, decoded)
+        parser = etree.HTMLParser(recover=True, encoding='utf-8', no_network=True)
+        tree = etree.fromstring(protected.encode('utf-8'), parser)
+        if tree is None or tree.tag != 'html':
+            return html_bytes
+        if 'xmlns' not in tree.attrib:
+            tree.set('xmlns', XHTML_NS)
+        result = etree.tostring(tree, encoding='utf-8', method='xml', xml_declaration=bool(declared))
+        if payloads:
+            replacements = {token.encode(): escape(payload).encode('utf-8') for token, payload in payloads}
+            occurrences = []
+            def restore_cdata(match):
+                occurrences.append(match[0])
+                return replacements.get(match[0], match[0])
+            result = re.sub(marker.encode() + rb'\d+_END', restore_cdata, result)
+            if len(occurrences) != len(replacements) or set(occurrences) != set(replacements):
+                return html_bytes
+        checked = etree.fromstring(result, etree.XMLParser(resolve_entities=False, no_network=True))
+        if checked.tag != f'{{{XHTML_NS}}}html':
+            return html_bytes
+        return result
+    except (UnicodeError, LookupError, ValueError, etree.LxmlError):
+        return html_bytes
 
 
 def remove_oceanofpdf_containers(xhtml_bytes: bytes) -> tuple[bytes, int]:
@@ -136,70 +181,18 @@ def remove_oceanofpdf_containers(xhtml_bytes: bytes) -> tuple[bytes, int]:
 
 
 def remove_unused_css(css_text: str, used_classes: set, used_ids: set, used_elements: set) -> tuple[str, int]:
-    """
-    Remove CSS rules that don't match any elements in the EPUB content.
-    Returns (cleaned CSS text, count of removed rules).
-    """
-    try:
-        sheet = cssutils.parseString(css_text)
-    except Exception:
-        return css_text, 0
-
-    removed = 0
-    rules_to_remove = []
-
-    for rule in sheet:
-        if rule.type != rule.STYLE_RULE:
-            continue
-
-        # Check if any selector in this rule matches used elements
-        selector_text = rule.selectorText
-        if not _selector_matches_used(selector_text, used_classes, used_ids, used_elements):
-            rules_to_remove.append(rule)
-            removed += 1
-
-    for rule in rules_to_remove:
-        sheet.deleteRule(rule)
-
-    return sheet.cssText.decode('utf-8') if isinstance(sheet.cssText, bytes) else sheet.cssText, removed
+    """Remove only rules proven unused without reserializing live CSS."""
+    return prune_unused_rules(css_text, used_classes, used_ids, used_elements)
 
 
 def _selector_matches_used(selector_text: str, used_classes: set, used_ids: set, used_elements: set) -> bool:
-    """Check if a CSS selector potentially matches any used classes, IDs, or elements."""
-    # Always keep broad document selectors.
-    if selector_text.strip() in ('*', 'html', 'body'):
-        return True
-
-    selectors = re.split(r'\s*,\s*', selector_text)
-
-    for sel in selectors:
-        classes = re.findall(r'\.([a-zA-Z_][\w-]*)', sel)
-        ids = re.findall(r'#([a-zA-Z_][\w-]*)', sel)
-
-        if classes or ids:
-            classes_match = all(c in used_classes for c in classes)
-            ids_match = all(i in used_ids for i in ids)
-            if classes_match and ids_match:
-                return True
-            continue
-
-        # Keep pseudo-class/element rules and attribute selectors when there is
-        # no class/id anchor to prove them dead.
-        if '::' in sel or ':' in sel or '[' in sel:
-            return True
-
-        elements = re.findall(r'(?:^|[\s>+~])([a-zA-Z][\w-]*)', sel.strip())
-        if elements and any(e.lower() in used_elements for e in elements):
-            return True
-
-    return False
+    return selector_matches_used(selector_text, used_classes, used_ids, used_elements)
 
 
 def collect_stylesheet_links(xhtml_bytes: bytes) -> list[str]:
     """Return stylesheet hrefs referenced by XHTML <link> elements."""
     try:
-        parser = etree.HTMLParser(recover=True)
-        tree = etree.fromstring(xhtml_bytes, parser)
+        tree = etree.fromstring(xhtml_bytes, etree.XMLParser(resolve_entities=False, no_network=True))
     except Exception:
         return []
 
@@ -227,8 +220,7 @@ def remove_stylesheet_links(xhtml_bytes: bytes, hrefs_to_remove: set[str]) -> tu
         return xhtml_bytes, 0
 
     try:
-        parser = etree.HTMLParser(recover=True)
-        tree = etree.fromstring(xhtml_bytes, parser)
+        tree = etree.fromstring(xhtml_bytes, etree.XMLParser(resolve_entities=False, no_network=True))
     except Exception:
         return xhtml_bytes, 0
 
@@ -247,13 +239,19 @@ def remove_stylesheet_links(xhtml_bytes: bytes, hrefs_to_remove: set[str]) -> tu
         if href in hrefs_to_remove and ('stylesheet' in rel or link_type == 'text/css'):
             parent = el.getparent()
             if parent is not None:
+                if el.tail:
+                    previous = el.getprevious()
+                    if previous is None:
+                        parent.text = (parent.text or '') + el.tail
+                    else:
+                        previous.tail = (previous.tail or '') + el.tail
                 parent.remove(el)
                 removed += 1
 
     if removed == 0:
         return xhtml_bytes, 0
 
-    result = etree.tostring(tree, encoding='unicode', pretty_print=True, method='html')
+    result = etree.tostring(tree, encoding='unicode', method='xml')
     return result.encode('utf-8'), removed
 
 
@@ -267,8 +265,7 @@ def collect_used_selectors(xhtml_bytes: bytes) -> tuple[set, set, set]:
     elements = set()
 
     try:
-        parser = etree.HTMLParser(recover=True)
-        tree = etree.fromstring(xhtml_bytes, parser)
+        tree = etree.fromstring(xhtml_bytes, etree.XMLParser(resolve_entities=False, no_network=True))
     except Exception:
         return classes, ids, elements
 
@@ -294,29 +291,8 @@ def collect_used_selectors(xhtml_bytes: bytes) -> tuple[set, set, set]:
 
 
 def remove_embedded_fonts_from_css(css_text: str) -> tuple[str, int]:
-    """
-    Remove @font-face rules from CSS.
-    Returns (cleaned CSS, count of removed @font-face rules).
-    """
-    try:
-        sheet = cssutils.parseString(css_text)
-    except Exception:
-        return css_text, 0
-
-    removed = 0
-    rules_to_remove = []
-
-    for rule in sheet:
-        if rule.type == rule.FONT_FACE_RULE:
-            rules_to_remove.append(rule)
-            removed += 1
-
-    for rule in rules_to_remove:
-        sheet.deleteRule(rule)
-
-    # Also remove font-family declarations that reference custom fonts
-    result = sheet.cssText.decode('utf-8') if isinstance(sheet.cssText, bytes) else sheet.cssText
-    return result, removed
+    """Remove requested font-face rules without reserializing other styles."""
+    return remove_font_faces(css_text)
 
 
 def find_font_files(file_list: list[str]) -> list[str]:
@@ -420,15 +396,16 @@ KEEP_ATTRS = frozenset({
     'xmlns', 'version', 'media-type', 'properties',
     'rel', 'media', 'width', 'height', 'colspan', 'rowspan',
     'scope', 'headers', 'border', 'cellpadding', 'cellspacing',
+    'role', 'dir', 'hidden', 'lang', 'aria-label',
 })
 
-# Attribute prefixes to always strip
-STRIP_ATTR_PREFIXES = ('data-', 'aria-', 'epub:')
+# Author-defined attributes and semantics can influence current or future rendering.
+KEEP_ATTR_PREFIXES = ('data-', 'aria-', 'epub:')
 
 
 def strip_unnecessary_attributes(xhtml_bytes: bytes) -> tuple[bytes, int]:
     """
-    Strip decorative/accessibility attributes that e-ink readers ignore.
+    Strip legacy editing and interaction attributes, not document semantics.
     Reduces file size and parsing overhead for the 380KB-RAM ESP32-C3.
 
     Keeps: class, id, href, src, style, alt, title, xmlns, and other
@@ -472,17 +449,16 @@ def strip_unnecessary_attributes(xhtml_bytes: bytes) -> tuple[bytes, int]:
             if attr_local in ('href', 'src', 'type', 'lang'):
                 continue
 
-            # Strip known-useless prefixes
-            if any(attr_name.startswith(p) for p in STRIP_ATTR_PREFIXES):
-                attrs_to_remove.append(attr)
+            # Keep custom, EPUB and accessibility semantics. In particular,
+            # Kindle's data-AmznRemoved-M8 marker suppresses fallback images.
+            if any(attr_name.startswith(p) for p in KEEP_ATTR_PREFIXES):
                 continue
 
             # Strip other non-essential attributes
-            if attr_name in ('role', 'tabindex', 'accesskey', 'draggable',
+            if attr_name in ('tabindex', 'accesskey', 'draggable',
                              'contenteditable', 'spellcheck', 'autocorrect',
-                             'autocapitalize', 'autofocus', 'dir',
-                             'translate', 'inputmode', 'enterkeyhint',
-                             'hidden', 'inert', 'popover'):
+                             'autocapitalize', 'autofocus',
+                             'inputmode', 'enterkeyhint'):
                 attrs_to_remove.append(attr)
 
         for attr in attrs_to_remove:
@@ -490,7 +466,7 @@ def strip_unnecessary_attributes(xhtml_bytes: bytes) -> tuple[bytes, int]:
             removed += 1
 
     if removed > 0:
-        result = etree.tostring(tree, encoding='unicode', pretty_print=True)
+        result = etree.tostring(tree, encoding='unicode')
         return result.encode('utf-8'), removed
 
     return xhtml_bytes, removed

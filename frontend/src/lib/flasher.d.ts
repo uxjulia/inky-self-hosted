@@ -16,6 +16,7 @@ export class BrowserFirmwareFlasher {
   constructor(port?: unknown, options?: { baudrate?: number; expectedChip?: string; deviceName?: string });
   static requestPort(filters?: Array<{ usbVendorId: number; usbProductId?: number }> | null): Promise<unknown>;
   flashFirmware(firmwareData: Uint8Array, callbacks?: FlashCallbacks): Promise<{ partition: string; success: boolean }>;
+  flashAppOnly(firmwareData: Uint8Array, callbacks?: FlashCallbacks): Promise<{ partition: string; offset: number }>;
   repairBootRegion(
     table: Partition[],
     options: FlashCallbacks & {
@@ -26,6 +27,8 @@ export class BrowserFirmwareFlasher {
   ): Promise<{ partitions: Partition[] }>;
 }
 
-export const STICKY_PARTITION_TABLE: Partition[];
-export function fetchStickyBootloader(): Promise<Uint8Array>;
-export function fetchStickyBootApp0(): Promise<Uint8Array>;
+export const S3_PARTITION_TABLE: Partition[];
+export function fetchS3Bootloader(): Promise<Uint8Array>;
+export function fetchBootApp0(): Promise<Uint8Array>;
+
+export function md5(input: Uint8Array): Uint8Array;

@@ -18,6 +18,8 @@ class Settings(BaseSettings):
     auth_realm: str = "Inky"
     public_read_only: bool = False
     optimizer_timeout_seconds: int = Field(default=900, ge=60, le=3600)
+    dictionary_prepare_timeout_seconds: int = Field(default=900, ge=60, le=3600)
+    ui_font_prepare_timeout_seconds: int = Field(default=180, ge=10, le=900)
 
     model_config = SettingsConfigDict(env_prefix="INKY_", env_file=(".env", "../.env"), extra="ignore")
 

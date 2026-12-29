@@ -60,6 +60,23 @@ class ImageProcessorTests(unittest.TestCase):
         self.assertFalse(result.was_converted)
         self.assertEqual(result.output_bytes, original)
 
+    def test_metalio_keeps_profile_resolution_without_an_oversized_pixel_cache(self):
+        for source_size, expected_size, expects_pxc in (
+            ((2400, 1350), (1216, 684), False),
+            ((1024, 600), (1024, 600), False),  # Fits each axis but exceeds the PXC pixel budget.
+            ((640, 360), (640, 360), True),
+        ):
+            with self.subTest(source_size=source_size):
+                source = io.BytesIO()
+                Image.new("RGB", source_size, (230, 20, 20)).save(source, format="PNG")
+                result = process_image(
+                    source.getvalue(), "illustration.png", ImageOptions(max_width=1216, max_height=684)
+                )[0]
+                with Image.open(io.BytesIO(result.output_bytes)) as output:
+                    self.assertEqual(output.size, expected_size)
+                self.assertEqual((result.width, result.height), expected_size)
+                self.assertEqual(result.pxc_bytes is not None, expects_pxc)
+
     def test_color_cover_is_resized_as_a_baseline_jpeg_without_grayscale(self):
         image = Image.new("RGB", (1800, 2400), (230, 20, 20))
         buffer = io.BytesIO()

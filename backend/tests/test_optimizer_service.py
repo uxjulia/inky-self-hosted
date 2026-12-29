@@ -1,7 +1,11 @@
+import json
 import sys
 import tempfile
 import unittest
 import zipfile
+from io import BytesIO
+from lxml import etree
+from PIL import Image
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -14,6 +18,149 @@ from app.schemas import OptimizeRequest
 
 
 class OptimizerServiceTests(unittest.TestCase):
+    def test_optimizer_preserves_unicode_spacing_and_hyphenation(self):
+        fixture = (Path(__file__).resolve().parents[2] / "tests/fixtures/epub-unicode-spacing.xhtml").read_bytes()
+
+        def paragraphs(chapter):
+            tree = etree.fromstring(chapter)
+            return {
+                element.get("id"): "".join(element.itertext())
+                for element in tree.xpath('//*[local-name()="p"]')
+            }
+
+        expected = paragraphs(fixture)
+        for device in ("picco", "x4-pro"):
+            for cleanup in (True, False):
+                with self.subTest(device=device, cleanup=cleanup), tempfile.TemporaryDirectory() as tmp:
+                    root = Path(tmp)
+                    source = root / "source.epub"
+                    write_minimal_epub(source, "Spacing Fixture", "Author",
+                                       extra_metadata="<dc:language>ru</dc:language>")
+                    with zipfile.ZipFile(source) as archive:
+                        files = {entry.filename: archive.read(entry) for entry in archive.infolist()}
+                    files["OEBPS/chapter.xhtml"] = fixture
+                    with zipfile.ZipFile(source, "w") as archive:
+                        for path, data in files.items():
+                            archive.writestr(path, data)
+                    output, _ = optimize_epub(
+                        source, root / "out", OptimizeRequest(device=device, text_cleanup=cleanup)
+                    )
+                    with zipfile.ZipFile(output) as archive:
+                        self.assertEqual(paragraphs(archive.read("OEBPS/chapter.xhtml")), expected)
+                        opf = etree.fromstring(archive.read("OEBPS/content.opf"))
+                        self.assertEqual(opf.xpath('//*[local-name()="language"]/text()'), ["ru"])
+
+    def test_optional_quote_normalization_keeps_nonbreaking_space(self):
+        from text_cleaner import TextCleanOptions, clean_text_content
+
+        source = '<html><body><p>“Bonjour&#160;!”</p></body></html>'.encode()
+        result, _ = clean_text_content(source, TextCleanOptions(normalize_quotes=True))
+        paragraph = etree.fromstring(result).find(".//p")
+        self.assertEqual(paragraph.text, '"Bonjour\u00a0!"')
+
+    def test_css_cleanup_preserves_renderable_styles_and_attributes(self):
+        from urllib.parse import quote
+        fixture = Path(__file__).resolve().parents[2] / "tests/fixtures/epub-css-cleanup"
+        css_files = sorted(fixture.glob("*.css"))
+        for cleanup in (True, False):
+            with self.subTest(cleanup=cleanup), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                source = root / "source.epub"
+                write_minimal_epub(source, "CSS Fixture", "Author")
+                with zipfile.ZipFile(source) as archive:
+                    container = archive.read("META-INF/container.xml").replace(b"OEBPS/", b"OPS/")
+                    opf = archive.read("OEBPS/content.opf")
+                css_manifest = "".join(
+                    f'<item id="css{i}" href="{quote(path.name)}" media-type="text/css"/>'
+                    for i, path in enumerate(css_files)
+                )
+                opf = opf.replace(b"</manifest>", (css_manifest + "</manifest>").encode())
+                with zipfile.ZipFile(source, "w") as archive:
+                    archive.writestr("mimetype", "application/epub+zip")
+                    archive.writestr("META-INF/container.xml", container)
+                    archive.writestr("OPS/content.opf", opf)
+                    archive.writestr("OPS/chapter.xhtml", (fixture / "chapter.xhtml").read_bytes())
+                    for path in css_files:
+                        archive.writestr("OPS/" + path.name, path.read_bytes())
+                output, _ = optimize_epub(source, root / "out", OptimizeRequest(
+                    device="picco", remove_css=cleanup, remove_fonts=False
+                ))
+                with zipfile.ZipFile(output) as archive:
+                    css = archive.read("OPS/main.css").decode()
+                    original = (fixture / "main.css").read_text()
+                    expected = original.replace(".dead {font-size:99px}", "").replace(
+                        ".unused::first-letter {initial-letter:3}", ""
+                    ) if cleanup else original
+                    self.assertEqual(css, expected)
+                    for name in ("chapter styles.css", "empty imported.css", "root stylesheet.css", "inline stylesheet.css"):
+                        self.assertIn("OPS/" + name, archive.namelist())
+                    if cleanup:
+                        self.assertEqual(archive.read("OPS/empty imported.css").decode().strip(), "")
+                        self.assertNotIn("OPS/dead link.css", archive.namelist())
+                        self.assertNotIn("OPS/orphan.css", archive.namelist())
+                        self.assertNotIn("dead%20link.css", archive.read("OPS/content.opf").decode())
+                    chapter = etree.fromstring(archive.read("OPS/chapter.xhtml"))
+                    for name in ("dir", "hidden", "role", "aria-label", "data-custom", "data-AmznRemoved-M8"):
+                        self.assertTrue(chapter.xpath(f'//*[@{name}]'), name)
+                    self.assertTrue(chapter.xpath('//*[@*[local-name()="type"]="footnote"]'))
+
+    def test_optimizer_repairs_chapter_before_renaming_images(self):
+        with tempfile.TemporaryDirectory(prefix="inky_optimizer_service_") as tmp:
+            tmpdir = Path(tmp)
+            epub_path = tmpdir / "source.epub"
+            write_minimal_epub(
+                epub_path, "Repair Test", "Author", chapter_image=True,
+                chapter_text='<p id="start">Copyright & acknowledgments<br>Next line'
+                             '<img src="picture.png"><p id="end">Last paragraph.</p>'
+            )
+            output, _ = optimize_epub(epub_path, tmpdir / "out", OptimizeRequest(device="x3"))
+            with zipfile.ZipFile(output) as archive:
+                chapter = etree.fromstring(archive.read("OEBPS/chapter.xhtml"))
+                ns = "{http://www.w3.org/1999/xhtml}"
+                self.assertEqual(chapter.tag, ns + "html")
+                self.assertEqual(chapter.xpath('//*[@id="start"]')[0].text, "Copyright & acknowledgments")
+                self.assertEqual(chapter.xpath('//*[@id="end"]')[0].text, "Last paragraph.")
+                self.assertEqual(chapter.find(".//" + ns + "img").get("src"), "picture.jpg")
+                self.assertIn("OEBPS/picture.jpg", archive.namelist())
+
+    def test_optimizer_preserves_chapter_when_repair_is_declined(self):
+        with tempfile.TemporaryDirectory(prefix="inky_optimizer_service_") as tmp:
+            tmpdir = Path(tmp)
+            epub_path = tmpdir / "source.epub"
+            chapter = '<p>Keep this.</p><!-- open comment <p>Do not truncate</p>'
+            write_minimal_epub(epub_path, "Repair Test", "Author", chapter_text=chapter)
+            output, _ = optimize_epub(epub_path, tmpdir / "out", OptimizeRequest(device="x3"))
+            with zipfile.ZipFile(output) as archive:
+                self.assertEqual(archive.read("OEBPS/chapter.xhtml").decode(), f"<html><body>{chapter}</body></html>")
+
+    def test_prose_font_size_defaults_on_and_respects_opt_out_and_fixed_layout(self):
+        fixture = (Path(__file__).resolve().parents[2] / "tests/fixtures/epub-prose-size.xhtml").read_bytes()
+        for enabled, fixed in ((None, False), (False, False), (True, False), (True, True)):
+            with self.subTest(enabled=enabled, fixed=fixed), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                epub = root / "source.epub"
+                write_minimal_epub(epub, "Font Size", "Author", extra_metadata=(
+                    '<meta property="rendition:layout">pre-paginated</meta>' if fixed else ""
+                ))
+                with zipfile.ZipFile(epub) as archive:
+                    files = {entry.filename: archive.read(entry) for entry in archive.infolist()}
+                files["OEBPS/chapter.xhtml"] = fixture
+                with zipfile.ZipFile(epub, "w") as archive:
+                    for path, data in files.items():
+                        archive.writestr(path, data)
+                request = OptimizeRequest() if enabled is None else OptimizeRequest(normalize_body_font_size=enabled)
+                output, _ = optimize_epub(epub, root / "out", request)
+                with zipfile.ZipFile(output) as archive:
+                    manifest = json.loads(archive.read("META-INF/crossink/optimizer-v1.json"))
+                    self.assertIs(manifest["features"]["normalizeBodyFontSize"], enabled is not False)
+                    doc = etree.fromstring(archive.read("OEBPS/chapter.xhtml"))
+                styles = {node.get("id"): node.get("style", "") for node in doc.xpath("//*[@id]")}
+                normalized = {id for id, style in styles.items() if "font-size: 1em !important" in style}
+                expected = {"dialogue", "ordinary", "bigger", "cjk", "wrapped-short", "wrapped-one", "wrapped-two"}
+                self.assertEqual(normalized, expected if enabled is not False and not fixed else set())
+                self.assertIn("color: red", styles["bigger"])
+                self.assertEqual(styles["caption"], "font-size: .8em")
+
     def test_optimizer_preserves_curly_quotes_by_default(self):
         text = "“Hello,” she said. ‘It’s fine.’"
         with tempfile.TemporaryDirectory(prefix="inky_optimizer_service_") as tmp:
@@ -225,6 +372,9 @@ class OptimizerServiceTests(unittest.TestCase):
             "x3": (792, 528),
             "x4-pro": (800, 480),
             "sticky": (800, 480),
+            "picco": (800, 480),
+            "eego_a4": (768, 552),
+            "metalio-eink4-plus": (1216, 684),
         }
 
         for device, (expected_width, expected_height) in expected_targets.items():
@@ -259,7 +409,8 @@ class OptimizerServiceTests(unittest.TestCase):
 
 def write_minimal_epub(
     path: Path, title: str, author: str, *, missing_cover_ref: bool = False,
-    extra_metadata: str = "", chapter_text: str = "Complete", embedded_font: bool = False
+    extra_metadata: str = "", chapter_text: str = "Complete", embedded_font: bool = False,
+    chapter_image: bool = False
 ) -> None:
     font_items = ""
     if embedded_font:
@@ -267,6 +418,9 @@ def write_minimal_epub(
             '<item id="publisher-font" href="fonts/publisher.ttf" media-type="font/ttf"/>'
             '<item id="style" href="style.css" media-type="text/css"/>'
         )
+    image_item = (
+        '<item id="picture" href="picture.png" media-type="image/png"/>' if chapter_image else ""
+    )
     spine_refs = '<itemref idref="cover"/>' if missing_cover_ref else ""
     with zipfile.ZipFile(path, "w") as archive:
         archive.writestr("mimetype", "application/epub+zip")
@@ -282,7 +436,7 @@ def write_minimal_epub(
             f"""<?xml version="1.0"?>
 <package xmlns:dc="http://purl.org/dc/elements/1.1/" version="3.0">
   <metadata><dc:title>{title}</dc:title><dc:creator>{author}</dc:creator>{extra_metadata}</metadata>
-  <manifest><item id="chapter" href="chapter.xhtml" media-type="application/xhtml+xml"/>{font_items}</manifest>
+  <manifest><item id="chapter" href="chapter.xhtml" media-type="application/xhtml+xml"/>{font_items}{image_item}</manifest>
   <spine>{spine_refs}<itemref idref="chapter"/></spine>
 </package>""",
         )
@@ -292,6 +446,10 @@ def write_minimal_epub(
             if embedded_font else f"<html><body>{chapter_text}</body></html>"
         )
         archive.writestr("OEBPS/chapter.xhtml", chapter)
+        if chapter_image:
+            image = BytesIO()
+            Image.new("RGBA", (64, 64), (30, 80, 150, 255)).save(image, format="PNG")
+            archive.writestr("OEBPS/picture.png", image.getvalue())
         if embedded_font:
             archive.writestr("OEBPS/fonts/publisher.ttf", b"publisher font fixture")
             archive.writestr(

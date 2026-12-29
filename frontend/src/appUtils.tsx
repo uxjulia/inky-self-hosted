@@ -323,6 +323,10 @@ export function normalizeOptimizerSettings(value: unknown): OptimizerSettings {
       10000
     ),
     remove_fonts: booleanOrDefault(stored.remove_fonts, defaultOptimizerSettings.remove_fonts),
+    normalize_body_font_size: booleanOrDefault(
+      stored.normalize_body_font_size,
+      defaultOptimizerSettings.normalize_body_font_size
+    ),
     remove_css: booleanOrDefault(stored.remove_css, defaultOptimizerSettings.remove_css),
     split_long_sections: booleanOrDefault(stored.split_long_sections, defaultOptimizerSettings.split_long_sections),
     section_split_word_threshold: clampNumber(

@@ -1,5 +1,7 @@
-import { BookOpen, ChevronDown, Download, RefreshCw, Type } from "lucide-react";
+import { BookOpen, ChevronDown, Download, Languages, RefreshCw, Type } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
+import { AssetDownloadsSection } from "./AssetDownloadsSection";
+import { UiFontPreparation } from "./UiFontPreparation";
 
 type DownloadPackage = {
   filename: string;
@@ -122,7 +124,11 @@ function DownloadSection({ title, description, endpoint, responseKey, sourceUrl,
   );
 }
 
-export function FontDownloadsPanel({ apiFetch }: FontDownloadsPanelProps) {
+export function FontDownloadsPanel({
+  apiFetch,
+  canPrepareUiFont
+}: FontDownloadsPanelProps & { canPrepareUiFont: boolean }) {
+  const [assetBusy, setAssetBusy] = useState(false);
   return (
     <section className="downloads-page" role="tabpanel" id="downloads-panel" aria-labelledby="downloads-tab">
       <div className="downloads-content">
@@ -131,19 +137,20 @@ export function FontDownloadsPanel({ apiFetch }: FontDownloadsPanelProps) {
             <Download size={16} />
             <h2>Downloads</h2>
           </div>
-          <p>Get font families and ready-made dictionaries for your Cross<span className="serif">I</span>nk device.</p>
+          <p>Get fonts, dictionaries, hyphenation packs and UI languages for your Cross<span className="serif">I</span>nk device.</p>
         </div>
 
         <div className="downloads-category-heading">
           <Type size={16} />
           <h2>Fonts</h2>
         </div>
+        {canPrepareUiFont && <UiFontPreparation apiFetch={apiFetch} />}
         <DownloadSection
           title="Reader Fonts"
           description="Standard SD-card font packages for reading books."
           endpoint="/api/fonts/crossink"
           responseKey="fonts"
-          sourceUrl="https://github.com/uxjulia/crossink-fonts/tree/main/cpfonts"
+          sourceUrl="https://github.com/uxjulia/crossink-assets/tree/main/fonts/cpfonts"
           apiFetch={apiFetch}
         />
         <DownloadSection
@@ -151,7 +158,7 @@ export function FontDownloadsPanel({ apiFetch }: FontDownloadsPanelProps) {
           description="Font packages with IPA and other characters used in dictionary definitions."
           endpoint="/api/fonts/dictionary"
           responseKey="fonts"
-          sourceUrl="https://github.com/uxjulia/crossink-fonts/tree/main/dictionary-fonts"
+          sourceUrl="https://github.com/uxjulia/crossink-assets/tree/main/fonts/dictionary-fonts"
           apiFetch={apiFetch}
         />
 
@@ -164,9 +171,16 @@ export function FontDownloadsPanel({ apiFetch }: FontDownloadsPanelProps) {
           description="Dictionaries to get you started. Download, unzip, and copy it to the .dictionaries folder on your SD card."
           endpoint="/api/dictionaries/catalog"
           responseKey="dictionaries"
-          sourceUrl="https://github.com/uxjulia/crossink-dictionaries/tree/main/English"
+          sourceUrl="https://github.com/uxjulia/crossink-assets/tree/main/dictionaries/English"
           apiFetch={apiFetch}
         />
+
+        <div className="downloads-category-heading">
+          <Languages size={16} />
+          <h2>Languages</h2>
+        </div>
+        <AssetDownloadsSection kind="translation" apiFetch={apiFetch} busy={assetBusy} setBusy={setAssetBusy} />
+        <AssetDownloadsSection kind="hyphenation" apiFetch={apiFetch} busy={assetBusy} setBusy={setAssetBusy} />
       </div>
     </section>
   );

@@ -1,6 +1,10 @@
+import { defaultOptimizerSettings } from "./appConstants";
+import { normalizeProseFontSize } from "./epubProseFontSize";
 import JSZip from "jszip";
+import { cssImportHrefs, removeUnusedCssRules } from "./epubCssCleanup";
 import type { DeviceTarget } from "./appTypes";
 import { deviceTargetDefinition } from "./deviceTargets";
+import { decodeChapter, hasXmlParserError, repairMalformedXhtml, serializeRepairedXhtml } from "./epubXhtmlRepair";
 
 export type BrowserOptimizerSettings = {
   use_original_filename: boolean;
@@ -18,6 +22,7 @@ export type BrowserOptimizerSettings = {
   section_split_byte_threshold: number;
   section_split_hard_byte_limit: number;
   remove_fonts: boolean;
+  normalize_body_font_size?: boolean;
   remove_css: boolean;
   text_cleanup: boolean;
 };
@@ -94,6 +99,7 @@ export async function optimizeEpubInBrowser(
   const cssFiles: Record<string, CssFileEntry> = {};
   let opfPath = "";
   let opfText = "";
+  let declinedChapter = false;
 
   for (const [path, entry] of entries) {
     if (!entry.dir && path.toLowerCase().endsWith(".opf")) {
@@ -105,6 +111,8 @@ export async function optimizeEpubInBrowser(
   if (!opfPath || !opfText) {
     throw new Error("Could not find the EPUB package document.");
   }
+  const normalizeBody = settings.normalize_body_font_size ?? defaultOptimizerSettings.normalize_body_font_size;
+  const prosePaths = normalizeBody ? parseProseSpinePaths(opfText, opfPath) : new Set<string>();
   const coverPath = settings.preserve_cover_color ? findCoverPath(opfText, opfPath) : null;
 
   const mimetype = zip.file("mimetype");
@@ -160,17 +168,7 @@ export async function optimizeEpubInBrowser(
       continue;
     }
 
-    if (xhtmlExtensionPattern.test(path)) {
-      const text = await entry.async("text");
-      const processed = processXhtml(text, path, imageRenameMap, settings);
-      xhtmlFiles[path] = processed;
-      out.file(path, processed, {
-        compression: "DEFLATE",
-        compressionOptions: { level: 8 },
-        createFolders: false
-      });
-      continue;
-    }
+    if (xhtmlExtensionPattern.test(path)) continue;
 
     if (lower.endsWith(".ncx")) {
       linkedTextFiles[path] = await entry.async("text");
@@ -186,6 +184,22 @@ export async function optimizeEpubInBrowser(
 
   if (!opfPath || !opfText) {
     throw new Error("Could not find the EPUB package document.");
+  }
+
+  // A chapter can precede its images in the ZIP. Use the final rename map,
+  // after failed conversions have removed their planned renames.
+  for (const [path, entry] of entries) {
+    if (!entry.dir && xhtmlExtensionPattern.test(path)) {
+      const text = decodeChapter(await entry.async("uint8array"));
+      const chapter = processXhtml(text, path, imageRenameMap, settings, prosePaths.has(path));
+      if (chapter === null) {
+        declinedChapter = true;
+        // A declined repair must not recode or otherwise rewrite the original.
+        out.file(path, await entry.async("uint8array"), { createFolders: false });
+      } else {
+        xhtmlFiles[path] = chapter;
+      }
+    }
   }
 
   progress?.(72, "Updating EPUB metadata");
@@ -215,7 +229,7 @@ export async function optimizeEpubInBrowser(
   updatedOpf = addSplitSectionsToOpf(updatedOpf, opfPath, splitResult.splitSections);
   let remainingCssFiles = cssFiles;
   let cssWasTreeShaken = false;
-  if (settings.remove_css) {
+  if (settings.remove_css && !declinedChapter) {
     const cssResult = treeShakeCssFiles(cssFiles, xhtmlFiles, updatedOpf, opfPath);
     remainingCssFiles = cssResult.cssFiles;
     updatedOpf = cssResult.opfText;
@@ -257,7 +271,7 @@ export async function optimizeEpubInBrowser(
       createFolders: false
     });
   }
-  out.file(crossInkOptimizerManifestPath, JSON.stringify(buildOptimizerManifest(device, settings, cssWasTreeShaken)), {
+  out.file(crossInkOptimizerManifestPath, JSON.stringify(buildOptimizerManifest(device, settings, cssWasTreeShaken, normalizeBody)), {
     compression: "DEFLATE",
     compressionOptions: { level: 8 },
     createFolders: false
@@ -413,13 +427,14 @@ function processXhtml(
   text: string,
   path: string,
   imageRenameMap: Map<string, string>,
-  settings: BrowserOptimizerSettings
+  settings: BrowserOptimizerSettings,
+  normalizeBodyFontSize: boolean
 ) {
   const parser = new DOMParser();
-  const doc = parser.parseFromString(text, "application/xhtml+xml");
-  if (doc.getElementsByTagName("parsererror").length > 0) {
-    return settings.text_cleanup ? cleanTextContent(text) : text;
-  }
+  let doc = parser.parseFromString(text, "application/xhtml+xml");
+  const repaired = hasXmlParserError(doc) ? repairMalformedXhtml(text, parser) : null;
+  if (repaired !== null) doc = parser.parseFromString(repaired, "application/xhtml+xml");
+  if (hasXmlParserError(doc)) return null;
 
   for (const element of Array.from(doc.querySelectorAll("[src], [href], image"))) {
     rewriteReference(element, "src", path, imageRenameMap);
@@ -428,8 +443,9 @@ function processXhtml(
   }
 
   removeOceanOfPdfContainers(doc);
+  if (normalizeBodyFontSize) normalizeProseFontSize(doc);
 
-  const serialized = new XMLSerializer().serializeToString(doc);
+  const serialized = serializeRepairedXhtml(doc, text);
   return settings.text_cleanup ? cleanTextContent(serialized) : serialized;
 }
 
@@ -478,10 +494,12 @@ function rewriteReference(element: Element, attr: string, basePath: string, imag
   const value = element.getAttribute(attr);
   if (!value) return;
   const [href, suffix = ""] = value.split(/([?#].*)/, 2);
-  const resolved = resolvePath(basePath, decodeURIComponent(href));
+  const resolved = resolvePath(basePath, safeDecodeURIComponent(href));
   const renamed = imageRenameMap.get(resolved);
   if (!renamed) return;
-  element.setAttribute(attr, relativePath(basePath, renamed) + suffix);
+  if (attr === "xlink:href" && element.hasAttributeNS("http://www.w3.org/1999/xlink", "href")) {
+    element.setAttributeNS("http://www.w3.org/1999/xlink", attr, relativePath(basePath, renamed) + suffix);
+  } else element.setAttribute(attr, relativePath(basePath, renamed) + suffix);
 }
 
 function processOpf(
@@ -923,7 +941,11 @@ function treeShakeCssFiles(
   opfPath: string
 ) {
   const used = collectUsedSelectors(xhtmlFiles);
-  const linkedCss = collectReachableCssPaths(cssFiles, xhtmlFiles);
+  const linked = collectReachableCssPaths(cssFiles, xhtmlFiles);
+  if (!used || !linked) {
+    return { cssFiles, xhtmlFiles: {}, opfText, rulesRemoved: 0, filesRemoved: 0 };
+  }
+  const { reachable: linkedCss, importedTargets } = linked;
   const remainingCssFiles: Record<string, CssFileEntry> = {};
   const removedCssPaths = new Set<string>();
   const changedXhtmlFiles: Record<string, string> = {};
@@ -939,7 +961,7 @@ function treeShakeCssFiles(
 
     const cleaned = removeUnusedCssRules(css.text, used);
     rulesRemoved += cleaned.removedRules;
-    if (!cleaned.text.trim()) {
+    if (!cleaned.text.trim() && !importedTargets.has(path)) {
       removedCssPaths.add(path);
       filesRemoved += 1;
       continue;
@@ -976,7 +998,7 @@ function treeShakeCssFiles(
   };
 }
 
-function collectUsedSelectors(xhtmlFiles: Record<string, string>): UsedSelectors {
+function collectUsedSelectors(xhtmlFiles: Record<string, string>): UsedSelectors | null {
   const used: UsedSelectors = {
     classes: new Set<string>(),
     ids: new Set<string>(),
@@ -985,160 +1007,72 @@ function collectUsedSelectors(xhtmlFiles: Record<string, string>): UsedSelectors
   const parser = new DOMParser();
 
   for (const text of Object.values(xhtmlFiles)) {
-    const doc = parser.parseFromString(text, "text/html");
+    const doc = parser.parseFromString(text, "application/xhtml+xml");
+    if (hasXmlParserError(doc)) return null;
     for (const element of Array.from(doc.querySelectorAll("*"))) {
-      used.elements.add(element.tagName.toLowerCase());
-      for (const className of Array.from(element.classList)) used.classes.add(className);
+      used.elements.add(element.localName.toLowerCase());
+      for (const className of Array.from(element.classList)) used.classes.add(className.toLowerCase());
       const id = element.getAttribute("id");
-      if (id) used.ids.add(id);
+      if (id) used.ids.add(id.toLowerCase());
     }
   }
 
   return used;
 }
 
+function resolveCssPath(base: string, href: string) {
+  const path = safeDecodeURIComponent(stripUrlSuffix(href)).trim();
+  if (!path || path.startsWith("//") || /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(path)) return "";
+  return path.startsWith("/") ? resolvePath("root", path.slice(1)) : resolvePath(base, path);
+}
+
 function collectReachableCssPaths(cssFiles: Record<string, CssFileEntry>, xhtmlFiles: Record<string, string>) {
   const cssPaths = new Set(Object.keys(cssFiles));
   const reachable = new Set<string>();
+  const importedTargets = new Set<string>();
   const parser = new DOMParser();
 
+  const importsFor = (text: string, path: string) => {
+    if (text.includes("\uFFFD")) return null;
+    const hrefs = cssImportHrefs(text);
+    return hrefs === null ? null : hrefs.map((href) => resolveCssPath(path, href)).filter((href) => cssPaths.has(href));
+  };
   for (const [xhtmlPath, text] of Object.entries(xhtmlFiles)) {
-    const doc = parser.parseFromString(text, "text/html");
+    const doc = parser.parseFromString(text, "application/xhtml+xml");
+    if (hasXmlParserError(doc)) return null;
     for (const link of Array.from(doc.querySelectorAll("link"))) {
       if (!isStylesheetLink(link)) continue;
-      const href = link.getAttribute("href") || "";
-      const cssPath = resolvePath(xhtmlPath, safeDecodeURIComponent(stripUrlSuffix(href)));
+      const cssPath = resolveCssPath(xhtmlPath, link.getAttribute("href") || "");
       if (cssPaths.has(cssPath)) reachable.add(cssPath);
     }
-  }
-
-  let changed = true;
-  while (changed) {
-    changed = false;
-    for (const cssPath of Array.from(reachable)) {
-      for (const importedPath of collectCssImports(cssFiles[cssPath]?.text || "", cssPath, cssPaths)) {
-        if (!reachable.has(importedPath)) {
-          reachable.add(importedPath);
-          changed = true;
-        }
+    for (const style of Array.from(doc.querySelectorAll("style"))) {
+      const imports = importsFor(style.textContent || "", xhtmlPath);
+      if (imports === null) return null;
+      for (const imported of imports) {
+        reachable.add(imported);
+        importedTargets.add(imported);
       }
     }
   }
 
-  return reachable;
-}
-
-function collectCssImports(cssText: string, cssPath: string, cssPaths: Set<string>) {
-  const imports = new Set<string>();
-  const importPattern = /@import\s+(?:url\(\s*)?["']?([^'")\s;]+)/gi;
-  for (const match of cssText.matchAll(importPattern)) {
-    const imported = resolvePath(cssPath, safeDecodeURIComponent(stripUrlSuffix(match[1] || "")));
-    if (cssPaths.has(imported)) imports.add(imported);
+  const importMap = new Map<string, string[]>();
+  for (const [cssPath, css] of Object.entries(cssFiles)) {
+    const imports = importsFor(css.text, cssPath);
+    if (imports === null) return null;
+    importMap.set(cssPath, imports);
   }
-  return imports;
-}
-
-function removeUnusedCssRules(cssText: string, used: UsedSelectors) {
-  const source = stripCssComments(cssText);
-  let output = "";
-  let removedRules = 0;
-  let cursor = 0;
-
-  while (cursor < source.length) {
-    const open = source.indexOf("{", cursor);
-    if (open === -1) {
-      output += source.slice(cursor);
-      break;
-    }
-
-    const close = findMatchingBrace(source, open);
-    if (close === -1) {
-      output += source.slice(cursor);
-      break;
-    }
-
-    const selectorStart = findRuleStart(source, cursor, open);
-    const selector = source.slice(selectorStart, open).trim();
-    const fullRule = source.slice(selectorStart, close + 1);
-    output += source.slice(cursor, selectorStart);
-
-    if (!selector || selector.startsWith("@") || selectorMatchesUsed(selector, used)) {
-      output += fullRule;
-    } else {
-      removedRules += 1;
-    }
-
-    cursor = close + 1;
-  }
-
-  return { text: output.trim(), removedRules };
-}
-
-function stripCssComments(cssText: string) {
-  return cssText.replace(/\/\*[\s\S]*?\*\//g, "");
-}
-
-function findRuleStart(cssText: string, cursor: number, openBrace: number) {
-  let index = openBrace - 1;
-  while (index >= cursor && cssText[index] !== "}") index -= 1;
-  return index + 1;
-}
-
-function findMatchingBrace(cssText: string, openBrace: number) {
-  let depth = 0;
-  for (let index = openBrace; index < cssText.length; index += 1) {
-    const char = cssText[index];
-    if (char === "{") depth += 1;
-    if (char === "}") {
-      depth -= 1;
-      if (depth === 0) return index;
-    }
-  }
-  return -1;
-}
-
-function selectorMatchesUsed(selectorText: string, used: UsedSelectors) {
-  for (const selector of splitSelectorList(selectorText)) {
-    const trimmed = selector.trim();
-    if (!trimmed || ["*", "html", "body"].includes(trimmed)) return true;
-
-    const classes = Array.from(trimmed.matchAll(/\.([a-zA-Z_][\w-]*)/g), (match) => match[1]);
-    const ids = Array.from(trimmed.matchAll(/#([a-zA-Z_][\w-]*)/g), (match) => match[1]);
-    if (classes.length > 0 || ids.length > 0) {
-      if (classes.every((className) => used.classes.has(className)) && ids.every((id) => used.ids.has(id))) {
-        return true;
+  const queue = Array.from(reachable);
+  for (let i = 0; i < queue.length; i++) {
+    for (const imported of importMap.get(queue[i]) || []) {
+      importedTargets.add(imported);
+      if (!reachable.has(imported)) {
+        reachable.add(imported);
+        queue.push(imported);
       }
-      continue;
     }
-
-    if (trimmed.includes(":") || trimmed.includes("[")) return true;
-
-    const elements = Array.from(trimmed.matchAll(/(?:^|[\s>+~])([a-zA-Z][\w-]*)/g), (match) => match[1].toLowerCase());
-    if (elements.length === 0 || elements.some((element) => used.elements.has(element))) return true;
   }
 
-  return false;
-}
-
-function splitSelectorList(selectorText: string) {
-  const selectors: string[] = [];
-  let current = "";
-  let bracketDepth = 0;
-  let parenDepth = 0;
-  for (const char of selectorText) {
-    if (char === "[") bracketDepth += 1;
-    if (char === "]") bracketDepth = Math.max(0, bracketDepth - 1);
-    if (char === "(") parenDepth += 1;
-    if (char === ")") parenDepth = Math.max(0, parenDepth - 1);
-    if (char === "," && bracketDepth === 0 && parenDepth === 0) {
-      selectors.push(current);
-      current = "";
-      continue;
-    }
-    current += char;
-  }
-  selectors.push(current);
-  return selectors;
+  return { reachable, importedTargets };
 }
 
 function removeStylesheetLinks(xhtmlText: string, xhtmlPath: string, removedCssPaths: Set<string>) {
@@ -1150,7 +1084,7 @@ function removeStylesheetLinks(xhtmlText: string, xhtmlPath: string, removedCssP
   for (const link of Array.from(doc.querySelectorAll("link"))) {
     if (!isStylesheetLink(link)) continue;
     const href = link.getAttribute("href") || "";
-    const cssPath = resolvePath(xhtmlPath, safeDecodeURIComponent(stripUrlSuffix(href)));
+    const cssPath = resolveCssPath(xhtmlPath, href);
     if (removedCssPaths.has(cssPath)) {
       link.remove();
       removed = true;
@@ -1171,7 +1105,7 @@ function removeCssItemsFromOpf(opfText: string, opfPath: string, removedCssPaths
     const mediaType = item.getAttribute("media-type") || "";
     if (
       (mediaType === "text/css" || cssExtensionPattern.test(href)) &&
-      removedCssPaths.has(resolvePath(opfPath, href))
+      removedCssPaths.has(resolveCssPath(opfPath, href))
     ) {
       item.remove();
       removed = true;
@@ -1308,6 +1242,37 @@ function countReferenceCharacters(text: string) {
   return Array.from(normalized).length;
 }
 
+function parseProseSpinePaths(opfText: string, opfPath: string): Set<string> {
+  const doc = new DOMParser().parseFromString(opfText, "application/xml");
+  if (hasXmlParserError(doc)) return new Set();
+  const elements = Array.from(doc.getElementsByTagName("*"));
+  if (
+    elements.some(
+      (meta) =>
+        meta.localName === "meta" &&
+        meta.getAttribute("property") === "rendition:layout" &&
+        meta.textContent?.trim() === "pre-paginated"
+    )
+  ) {
+    return new Set();
+  }
+  const manifest = new Map<string, Element>();
+  for (const item of elements) {
+    const id = item.getAttribute("id");
+    if (item.localName === "item" && id) manifest.set(id, item);
+  }
+  const paths = new Set<string>();
+  for (const ref of elements) {
+    if (ref.localName !== "itemref" || ref.getAttribute("linear")?.toLowerCase() === "no") continue;
+    if (ref.getAttribute("properties")?.split(/\s+/).includes("rendition:layout-pre-paginated")) continue;
+    const item = manifest.get(ref.getAttribute("idref") || "");
+    if (!item || item.getAttribute("properties")?.split(/\s+/).includes("nav")) continue;
+    const href = item.getAttribute("href")?.split("#")[0];
+    if (href) paths.add(resolvePath(opfPath, safeDecodeURIComponent(href)));
+  }
+  return paths;
+}
+
 function parseSpineHrefs(opfText: string, opfPath: string) {
   const parser = new DOMParser();
   const doc = parser.parseFromString(opfText, "application/xml");
@@ -1337,7 +1302,8 @@ function countWords(text: string) {
 function buildOptimizerManifest(
   device: BrowserOptimizeDevice,
   settings: BrowserOptimizerSettings,
-  cssWasTreeShaken: boolean
+  cssWasTreeShaken: boolean,
+  normalizeBodyFontSize: boolean
 ) {
   const profile = deviceTargetDefinition(device).profile;
   return {
@@ -1351,6 +1317,7 @@ function buildOptimizerManifest(
     },
     features: {
       htmlNormalized: settings.text_cleanup,
+      normalizeBodyFontSize,
       cssFlattened: false,
       cssRemoved: cssWasTreeShaken,
       fontsRemoved: settings.remove_fonts,
@@ -1361,11 +1328,9 @@ function buildOptimizerManifest(
 }
 
 function cleanTextContent(text: string) {
-  return text
-    .replace(/[\u200B-\u200D\uFEFF]/g, "")
-    .replace(/\u00A0/g, " ")
-    .replace(/\u2026/g, "...")
-    .replace(/[ \t]+\n/g, "\n");
+  // Unicode spaces, hyphenation controls and joiners carry author-defined
+  // line-breaking or shaping semantics. Keep them intact, like the server.
+  return text.replace(/[ \t]+\n/g, "\n");
 }
 
 function extractMetadata(opfText: string): Metadata {

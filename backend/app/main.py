@@ -32,14 +32,17 @@ from .crossink_firmware import (
     get_crossink_releases,
     get_local_development_release,
 )
-from .crossink_fonts import CrossInkFontsError, get_crossink_fonts
-from .crossink_dictionaries import CrossInkDictionariesError, get_crossink_dictionaries
+from .crossink_assets import AssetCatalogError, asset_download_urls, proxy_asset_download, get_catalog, download_asset
+from .asset_validation import AssetValidationError
+from .crossink_fonts import FONT_CATALOGS, CrossInkFontsError, get_crossink_fonts
+from .crossink_dictionaries import DICTIONARY_DOWNLOAD_URL_PREFIXES, CrossInkDictionariesError, get_crossink_dictionaries
 from .db import SessionLocal, get_db, init_db
 from .dictionary_prep import (
     dictionary_archive_suffix,
     is_supported_dictionary_archive,
     schedule_existing_prepared_dictionary_cleanup,
 )
+from .epub_validation import EpubValidationError, validate_epub_archive
 from .jobs import create_job, run_dictionary_prepare_job, run_optimize_job, run_send_job
 from .library import (
     copy_uploaded_file,
@@ -74,6 +77,8 @@ from .schemas import (
     WebDavImportRequest,
 )
 from .utils import join_remote, safe_filename
+from .ui_font_routes import router as ui_font_router
+from .language_templates import router as language_template_router
 
 
 logger = logging.getLogger("uvicorn.error")
@@ -82,6 +87,7 @@ logger = logging.getLogger("uvicorn.error")
 PUBLIC_TEMP_OPTIMIZE_PATH = "/api/optimizer/epub"
 PUBLIC_SOURCE_OPTIMIZE_SUFFIX = "/optimize-epub"
 PUBLIC_DICTIONARY_PREP_PATH = "/api/dictionaries/prepare"
+PUBLIC_UI_FONT_PREP_PATH = "/api/fonts/prepare"
 PUBLIC_TEMP_OPTIMIZE_SEMAPHORE = asyncio.Semaphore(1)
 
 app = FastAPI(title="Inky API", version="0.1.0", dependencies=[Depends(require_basic_auth)])
@@ -91,7 +97,10 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["X-Asset-Body-SHA256", "X-Inky-Ui-Font"],
 )
+app.include_router(ui_font_router)
+app.include_router(language_template_router)
 
 
 @app.middleware("http")
@@ -101,6 +110,7 @@ async def block_public_writes(request: Request, call_next):
         and (
             request.url.path == PUBLIC_TEMP_OPTIMIZE_PATH
             or request.url.path == PUBLIC_DICTIONARY_PREP_PATH
+            or request.url.path == PUBLIC_UI_FONT_PREP_PATH
             or (request.url.path.startswith("/api/sources/") and request.url.path.endswith(PUBLIC_SOURCE_OPTIMIZE_SUFFIX))
         )
     )
@@ -232,6 +242,43 @@ async def download_crossink_firmware(tag: str, variant: str) -> StreamingRespons
     )
 
 
+@app.get("/api/assets/{kind}")
+async def crossink_assets(kind: str, channel: str = "stable", source: str = "", keyset: str = "") -> JSONResponse:
+    try:
+        result = await get_catalog(kind, channel, source, keyset)
+    except AssetCatalogError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/assets/{kind}/{revision}/{code}")
+async def crossink_asset_download(request: Request, kind: str, revision: str, code: str, digest: str,
+                                  channel: str = "stable", source: str = "", keyset: str = "") -> Response:
+    # A closed browser request cancels upstream work too; no transfer job or
+    # partially saved device file survives navigation/cancellation.
+    task = asyncio.create_task(asyncio.wait_for(
+        download_asset(kind, channel, revision, digest, code, source, keyset), timeout=120.0
+    ))
+    try:
+        while not task.done():
+            if await request.is_disconnected():
+                raise asyncio.CancelledError()
+            await asyncio.wait({task}, timeout=0.1)
+        asset = task.result()
+    except (AssetCatalogError, AssetValidationError) as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    except asyncio.TimeoutError as exc:
+        raise HTTPException(status_code=504, detail="Asset verification timed out. Check your connection and retry.") from exc
+    finally:
+        if not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+    return Response(asset.data, media_type=asset.media_type, headers={
+        "Content-Disposition": f'attachment; filename="{asset.filename}"', "Cache-Control": "no-store",
+        "X-Asset-Body-SHA256": hashlib.sha256(asset.data).hexdigest()
+    })
+
+
 @app.get("/api/fonts/crossink")
 async def crossink_fonts() -> JSONResponse:
     try:
@@ -256,34 +303,10 @@ async def download_crossink_font(filename: str) -> StreamingResponse:
     if not font:
         raise HTTPException(status_code=404, detail="CrossInk font package is not available.")
 
-    client = httpx.AsyncClient(timeout=httpx.Timeout(30.0, read=None), follow_redirects=True)
-    try:
-        upstream = await client.send(
-            client.build_request(
-                "GET",
-                font.download_url,
-                headers={"Accept-Encoding": "identity", "User-Agent": "Inky"},
-            ),
-            stream=True,
-        )
-        upstream.raise_for_status()
-    except httpx.HTTPError as exc:
-        await client.aclose()
-        raise HTTPException(status_code=502, detail="Unable to download CrossInk font package.") from exc
-
-    async def close_download() -> None:
-        await upstream.aclose()
-        await client.aclose()
-
-    return StreamingResponse(
-        upstream.aiter_bytes(),
-        media_type="application/zip",
-        headers={
-            "Content-Disposition": f'attachment; filename="{font.filename}"',
-            "Content-Length": str(font.size),
-            "Cache-Control": "public, max-age=300",
-        },
-        background=BackgroundTask(close_download),
+    return await proxy_asset_download(
+        font.filename,
+        asset_download_urls(font.filename, FONT_CATALOGS["reader"].download_url_prefixes, font.download_url),
+        "Unable to download CrossInk font package.",
     )
 
 
@@ -311,34 +334,10 @@ async def download_crossink_dictionary_font(filename: str) -> StreamingResponse:
     if not font:
         raise HTTPException(status_code=404, detail="CrossInk dictionary font package is not available.")
 
-    client = httpx.AsyncClient(timeout=httpx.Timeout(30.0, read=None), follow_redirects=True)
-    try:
-        upstream = await client.send(
-            client.build_request(
-                "GET",
-                font.download_url,
-                headers={"Accept-Encoding": "identity", "User-Agent": "Inky"},
-            ),
-            stream=True,
-        )
-        upstream.raise_for_status()
-    except httpx.HTTPError as exc:
-        await client.aclose()
-        raise HTTPException(status_code=502, detail="Unable to download CrossInk dictionary font package.") from exc
-
-    async def close_download() -> None:
-        await upstream.aclose()
-        await client.aclose()
-
-    return StreamingResponse(
-        upstream.aiter_bytes(),
-        media_type="application/zip",
-        headers={
-            "Content-Disposition": f'attachment; filename="{font.filename}"',
-            "Content-Length": str(font.size),
-            "Cache-Control": "public, max-age=300",
-        },
-        background=BackgroundTask(close_download),
+    return await proxy_asset_download(
+        font.filename,
+        asset_download_urls(font.filename, FONT_CATALOGS["dictionary"].download_url_prefixes, font.download_url),
+        "Unable to download CrossInk dictionary font package.",
     )
 
 
@@ -375,34 +374,10 @@ async def download_crossink_dictionary(filename: str) -> StreamingResponse:
     if not dictionary:
         raise HTTPException(status_code=404, detail="Dictionary package is not available.")
 
-    client = httpx.AsyncClient(timeout=httpx.Timeout(30.0, read=None), follow_redirects=True)
-    try:
-        upstream = await client.send(
-            client.build_request(
-                "GET",
-                dictionary.download_url,
-                headers={"Accept-Encoding": "identity", "User-Agent": "Inky"},
-            ),
-            stream=True,
-        )
-        upstream.raise_for_status()
-    except httpx.HTTPError as exc:
-        await client.aclose()
-        raise HTTPException(status_code=502, detail="Unable to download dictionary package.") from exc
-
-    async def close_download() -> None:
-        await upstream.aclose()
-        await client.aclose()
-
-    return StreamingResponse(
-        upstream.aiter_bytes(),
-        media_type="application/zip",
-        headers={
-            "Content-Disposition": f'attachment; filename="{dictionary.filename}"',
-            "Content-Length": str(dictionary.size),
-            "Cache-Control": "public, max-age=300",
-        },
-        background=BackgroundTask(close_download),
+    return await proxy_asset_download(
+        dictionary.filename,
+        asset_download_urls(dictionary.filename, DICTIONARY_DOWNLOAD_URL_PREFIXES, dictionary.download_url),
+        "Unable to download dictionary package.",
     )
 
 
@@ -733,6 +708,10 @@ async def optimize_uploaded_epub(
         with input_path.open("wb") as temp:
             while chunk := await file.read(1024 * 1024):
                 temp.write(chunk)
+        try:
+            validate_epub_archive(input_path)
+        except EpubValidationError as exc:
+            raise HTTPException(status_code=400, detail=f"invalid EPUB: {exc}") from exc
         async with PUBLIC_TEMP_OPTIMIZE_SEMAPHORE:
             output_path, result = await run_in_threadpool(optimize_epub_isolated, input_path, temp_dir, request)
     except RuntimeError as exc:
