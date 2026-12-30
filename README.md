@@ -18,6 +18,8 @@ Inky is a self-hosted companion app for [CrossInk](https://github.com/uxjulia/Cr
 - Download and flash firmware for Xteink, Sticky, BOOX Picco, and EEGO A4 readers.
 - Scan a host folder as a read-only Local Library.
 
+To run Inky in the cloud, see [Deploy On InstaPods](#deploy-on-instapods).
+
 ## Self-host with Docker
 
 ### Requirements
@@ -196,37 +198,56 @@ conversion on a smaller service.
 
 ## Deploy On InstaPods
 
-Create a **Python 3.12** pod and connect this repository. Configure these
-commands in the Git deployment form:
+Run Inky on one [InstaPods Python pod](https://docs.instapods.com/presets/python).
+The default setup works like [inky.crossink.dev](https://inky.crossink.dev).
+Anyone with the URL can browse the built-in sources and optimize EPUBs.
+Each visitor's library stays in their browser. The server processes EPUBs
+temporarily and deletes the working files after returning the optimized copy.
 
-```bash
-# Install
-pip install -r requirements.txt
+1. Create a **Python 3.12** pod. We recommend the **Build** plan (2 GB RAM)
+   for the frontend build and EPUB processing.
+2. Connect `https://github.com/uxjulia/inky-self-hosted` in Git deployment.
+   Select the `main` branch and leave the subdirectory blank.
+3. Enter these commands and deploy. No environment variables are required
+   for the public version.
 
-# Build
-python app.py --build
+   | Step    | Command                           |
+   | ------- | --------------------------------- |
+   | Install | `pip install -r requirements.txt` |
+   | Build   | `python app.py --build`           |
+   | Start   | `python app.py`                   |
 
-# Start
-python app.py
+4. Open the pod's HTTPS URL. To check the server, open `/api/health` on
+   the same domain and look for `{"ok":true}`.
+
+The first build downloads Node.js and runs `npm ci` in `frontend/`. FastAPI
+serves the web app and API on port 8000. SQLite and working files live in
+`/home/instapod/inky-data`, outside the deployed code. No Docker or separate
+database service is needed.
+
+**For a private library**, set these [pod environment variables](https://docs.instapods.com/guides/environment-variables)
+before deploying. Replace both sign-in values with your own. Changing modes
+rebuilds the frontend, so the next startup may take longer.
+
+```dotenv
+VITE_INKY_APP_MODE=self-hosted
+INKY_AUTH_USERNAME=your-username
+INKY_AUTH_PASSWORD=your-long-unique-password
 ```
 
-The entry point downloads a pinned Node.js runtime into the pod cache, builds
-the Vite frontend, then starts FastAPI on port `8000`.
+Private mode requires sign-in and stores your sources and books in
+`/home/instapod/inky-private`. Keep private and public data directories separate
+if you override the defaults. Use USB or download the prepared files for your
+SD card. A cloud pod normally cannot reach a reader on your home Wi-Fi.
 
-Set these variables in the pod before deploying:
+For **SVG image conversion**, install Cairo if the pod lacks it.
+Run `sudo apt-get update && sudo apt-get install -y libcairo2` in the
+[web terminal](https://docs.instapods.com/dashboard/web-terminal) and restart
+the app.
 
-```bash
-INKY_DATA_DIR=/home/instapod/inky-data
-INKY_DATABASE_URL=sqlite:////home/instapod/inky-data/inky.db
-INKY_PUBLIC_READ_ONLY=1
-VITE_INKY_APP_MODE=public
-VITE_INKY_DICTIONARY_TOOLS=1
-```
-
-The first startup downloads Node.js and runs `npm ci`, so it takes longer than
-later restarts. It also downloads RARLAB's `unrar` utility into the pod cache
-when neither `unar` nor `unrar` is already installed, so RAR dictionary
-preparation works without needing root access to the Python image.
+For **RAR dictionaries** on Linux x64, Inky downloads and caches RARLAB's
+`unrar` if needed. If that download fails or you use ARM64, install
+`unar` with `sudo apt-get install -y unar` and restart the app.
 
 ### Normalize Body Text Size
 
